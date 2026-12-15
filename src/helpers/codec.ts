@@ -1,4 +1,3 @@
-import BN from "bn.js";
 import { ConfigPermission, PositionDelegatePermission } from "../types";
 
 export function encodeDelegatePermissions(
@@ -8,8 +7,8 @@ export function encodeDelegatePermissions(
 }
 
 export function isConfigPermissionAllow(
-  permission: BN,
+  permission: bigint,
   flag: ConfigPermission,
 ): boolean {
-  return !permission.and(new BN(1).shln(flag)).isZero();
+  return (permission & (1n << BigInt(flag))) !== 0n;
 }

@@ -1,5 +1,5 @@
-import { BN } from "@coral-xyz/anchor";
-import { getScaledUiAmountConfig, Mint } from "@solana/spl-token";
+import { unwrapOption, type Account } from "@solana/kit";
+import type { Mint } from "@solana-program/token-2022";
 import Decimal from "decimal.js";
 import { InvalidScaledUiAmountMultiplierError } from "../errors";
 
@@ -41,7 +41,8 @@ function assertValidDecimalMultiplier(
 /**
  * Reads the effective ScaledUiAmount multiplier from a mint.
  *
- * @param mint - Unpacked mint whose TLV data is searched for the extension.
+ * @param mint - Decoded mint account whose extensions are searched for the
+ *     ScaledUiAmount extension.
  * @param unixTimestamp - On-chain unix timestamp, used to resolve a scheduled
  *     multiplier switch.
  * @returns The effective multiplier, or 1 when the mint has no ScaledUiAmount
@@ -50,24 +51,22 @@ function assertValidDecimalMultiplier(
  *     is zero, negative, or not finite.
  */
 export function getScaledUiAmountMultiplier(
-  mint: Mint,
-  unixTimestamp: number,
+  mint: Account<Mint>,
+  unixTimestamp: bigint,
 ): Decimal {
-  if (!mint.tlvData || mint.tlvData.length === 0) {
-    return ONE;
-  }
-
-  const config = getScaledUiAmountConfig(mint);
+  const config = unwrapOption(mint.data.extensions)?.find(
+    (extension) => extension.__kind === "ScaledUiAmountConfig",
+  );
   if (!config) {
     return ONE;
   }
 
   const effectiveMultiplier =
-    BigInt(unixTimestamp) >= config.newMultiplierEffectiveTimestamp
+    unixTimestamp >= config.newMultiplierEffectiveTimestamp
       ? config.newMultiplier
       : config.multiplier;
 
-  return assertValidMultiplier(effectiveMultiplier, mint.address.toBase58());
+  return assertValidMultiplier(effectiveMultiplier, mint.address);
 }
 
 /**
@@ -111,9 +110,9 @@ export class TokenScale {
    *     invalid multiplier.
    */
   static fromMints(
-    baseMint: Mint,
-    quoteMint: Mint,
-    unixTimestamp: number,
+    baseMint: Account<Mint>,
+    quoteMint: Account<Mint>,
+    unixTimestamp: bigint,
   ): TokenScale {
     return new TokenScale(
       getScaledUiAmountMultiplier(baseMint, unixTimestamp),
@@ -193,9 +192,9 @@ export class TokenScale {
    *     which uses {@link baseMultiplier}. False if it is an amount of the
    *     quote (B) token, which uses {@link quoteMultiplier}.
    * @return The scaled amount, in the same unit. It is fractional if the
-   *     multiplier is fractional. Round it down before you put it in a `BN`.
+   *     multiplier is fractional. Round it down before you put it in a `bigint`.
    */
-  scaleAmount(amount: BN | Decimal, isBaseToken: boolean): Decimal {
+  scaleAmount(amount: bigint | Decimal, isBaseToken: boolean): Decimal {
     const multiplier = isBaseToken ? this.baseMultiplier : this.quoteMultiplier;
     const decimalAmount =
       amount instanceof Decimal ? amount : new Decimal(amount.toString());
@@ -206,7 +205,7 @@ export class TokenScale {
    * Converts a displayed amount back to a raw amount. It is the inverse of
    * {@link scaleAmount}.
    */
-  unscaleAmount(amount: BN | Decimal, isBaseToken: boolean): Decimal {
+  unscaleAmount(amount: bigint | Decimal, isBaseToken: boolean): Decimal {
     const multiplier = isBaseToken ? this.baseMultiplier : this.quoteMultiplier;
     const decimalAmount =
       amount instanceof Decimal ? amount : new Decimal(amount.toString());

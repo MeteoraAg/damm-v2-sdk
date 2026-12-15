@@ -1,12 +1,46 @@
-import { IdlAccounts, IdlTypes, Program, BN } from "@coral-xyz/anchor";
-import { PublicKey, Transaction } from "@solana/web3.js";
-import type { CpAmm as CpAmmTypes } from "./idl/cp_amm";
-import { Mint } from "@solana/spl-token";
+import type {
+  Account,
+  Address,
+  GetAccountInfoApi,
+  GetBlockTimeApi,
+  GetMultipleAccountsApi,
+  GetProgramAccountsApi,
+  GetSlotApi,
+  GetTokenAccountsByOwnerApi,
+  Instruction,
+  Rpc,
+  TransactionSigner,
+} from "@solana/kit";
+import type { Mint } from "@solana-program/token-2022";
 import Decimal from "decimal.js";
+import type {
+  BaseFeeParameters,
+  Config,
+  DynamicFeeParameters,
+  PodAlignedFeeMarketCapScheduler,
+  PodAlignedFeeRateLimiter,
+  PodAlignedFeeTimeScheduler,
+  Pool,
+  Position,
+  SwapResult2,
+  TokenBadge,
+  Vesting,
+} from "./generated";
 
-export type AmmProgram = Program<CpAmmTypes>;
+/**
+ * The RPC methods the SDK calls. Reads carry no commitment of their own: they
+ * use the default the RPC was created with.
+ */
+export type CpAmmRpc = Rpc<
+  GetAccountInfoApi &
+    GetBlockTimeApi &
+    GetMultipleAccountsApi &
+    GetProgramAccountsApi &
+    GetSlotApi &
+    GetTokenAccountsByOwnerApi
+>;
 
-export type TxBuilder = Promise<Transaction>;
+export type TxBuilder = Promise<{ instructions: Instruction[] }>;
 
 // enums
 export enum Rounding {
@@ -95,30 +129,11 @@ export type FeeMode = {
 };
 
 // account state types
-export type PoolState = IdlAccounts<CpAmmTypes>["pool"];
-export type PositionState = IdlAccounts<CpAmmTypes>["position"];
-export type VestingState = IdlAccounts<CpAmmTypes>["vesting"];
-export type ConfigState = IdlAccounts<CpAmmTypes>["config"];
-export type TokenBadgeState = IdlAccounts<CpAmmTypes>["tokenBadge"];
-
-// program parameter types
-export type BorshFeeTimeScheduler =
-  IdlTypes<CpAmmTypes>["borshFeeTimeScheduler"];
-export type BorshFeeMarketCapScheduler =
-  IdlTypes<CpAmmTypes>["borshFeeMarketCapScheduler"];
-export type BorshFeeRateLimiter = IdlTypes<CpAmmTypes>["borshFeeRateLimiter"];
-
-export type PodAlignedFeeTimeScheduler =
-  IdlTypes<CpAmmTypes>["podAlignedFeeTimeScheduler"];
-export type PodAlignedFeeMarketCapScheduler =
-  IdlTypes<CpAmmTypes>["podAlignedFeeMarketCapScheduler"];
-export type PodAlignedFeeRateLimiter =
-  IdlTypes<CpAmmTypes>["podAlignedFeeRateLimiter"];
-
-export type RewardInfo = IdlTypes<CpAmmTypes>["rewardInfo"];
-export type UserRewardInfo = IdlTypes<CpAmmTypes>["userRewardInfo"];
-
-export type InnerVesting = IdlTypes<CpAmmTypes>["innerVesting"];
+export type PoolState = Pool;
+export type PositionState = Position;
+export type VestingState = Vesting;
+export type ConfigState = Config;
+export type TokenBadgeState = TokenBadge;
 
 /**
  * Dynamic fee parameters
@@ -130,33 +145,13 @@ export type InnerVesting = IdlTypes<CpAmmTypes>["innerVesting"];
  * @param maxVolatilityAccumulator
  * @param variableFeeControl
  */
-export type DynamicFee = IdlTypes<CpAmmTypes>["dynamicFeeParameters"];
-
-/**
- * Dynamic fee struct
- * @param initialized
- * @param padding
- * @param maxVolatilityAccumulator
- * @param variableFeeControl
- * @param binStep
- * @param filterPeriod
- * @param decayPeriod
- * @param reductionFactor
- * @param lastUpdateTimestamp
- * @param binStepU128
- * @param sqrtPriceReference
- * @param volatilityAccumulator
- * @param volatilityReference
- */
-export type DynamicFeeStruct = IdlTypes<CpAmmTypes>["dynamicFeeStruct"];
+export type DynamicFee = DynamicFeeParameters;
 
 /**
  * Base fee parameters
  * @param data // number[]
  */
-export type BaseFee = IdlTypes<CpAmmTypes>["baseFeeParameters"];
-
-export type PoolFeesStruct = IdlTypes<CpAmmTypes>["poolFeesStruct"];
+export type BaseFee = BaseFeeParameters;
 
 export type DecodedPoolFees =
   | PodAlignedFeeTimeScheduler
@@ -171,192 +166,193 @@ export type PoolFeesParams = {
 };
 
 export type PrepareTokenAccountParams = {
-  payer: PublicKey;
-  tokenAOwner: PublicKey;
-  tokenBOwner: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  payer: TransactionSigner;
+  tokenAOwner: Address;
+  tokenBOwner: Address;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type PrepareCustomizablePoolParams = {
-  pool: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  payer: PublicKey;
-  positionNft: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  pool: Address;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  payer: TransactionSigner;
+  positionNft: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
-export type InitializeCustomizeablePoolParams = {
-  payer: PublicKey;
-  creator: PublicKey;
-  positionNft: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  sqrtMinPrice: BN;
-  sqrtMaxPrice: BN;
-  liquidityDelta: BN;
-  initSqrtPrice: BN;
+// The creator signs the permanent lock that `isLockLiquidity` adds to the transaction.
+export type PoolCreator =
+  | { creator: Address; isLockLiquidity?: false }
+  | { creator: TransactionSigner; isLockLiquidity?: boolean };
+
+export type InitializeCustomizeablePoolParams = PoolCreator & {
+  payer: TransactionSigner;
+  positionNft: TransactionSigner;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  sqrtMinPrice: bigint;
+  sqrtMaxPrice: bigint;
+  liquidityDelta: bigint;
+  initSqrtPrice: bigint;
   poolFees: PoolFeesParams;
   hasAlphaVault: boolean;
   activationType: number;
   collectFeeMode: number;
-  activationPoint: BN | null;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
-  isLockLiquidity?: boolean;
+  activationPoint: bigint | null;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type InitializeCustomizeablePoolWithDynamicConfigParams =
   InitializeCustomizeablePoolParams & {
-    config: PublicKey;
-    poolCreatorAuthority: PublicKey;
+    config: Address;
+    poolCreatorAuthority: TransactionSigner;
   };
 
 export type PreparePoolCreationParams = {
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  minSqrtPrice: BN;
-  maxSqrtPrice: BN;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  minSqrtPrice: bigint;
+  maxSqrtPrice: bigint;
   tokenAInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   tokenBInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   collectFeeMode: CollectFeeMode;
 };
 
 export type PreparedPoolCreation = {
-  initSqrtPrice: BN;
-  liquidityDelta: BN;
+  initSqrtPrice: bigint;
+  liquidityDelta: bigint;
 };
 
 export type PreparePoolCreationSingleSide = {
-  tokenAAmount: BN;
-  minSqrtPrice: BN;
-  maxSqrtPrice: BN;
-  initSqrtPrice: BN;
+  tokenAAmount: bigint;
+  minSqrtPrice: bigint;
+  maxSqrtPrice: bigint;
+  initSqrtPrice: bigint;
   tokenAInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   collectFeeMode: CollectFeeMode;
 };
 
-export type CreatePoolParams = {
-  creator: PublicKey;
-  payer: PublicKey;
-  config: PublicKey;
-  positionNft: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  initSqrtPrice: BN;
-  liquidityDelta: BN;
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  activationPoint: BN | null;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
-  isLockLiquidity?: boolean;
+export type CreatePoolParams = PoolCreator & {
+  payer: TransactionSigner;
+  config: Address;
+  positionNft: TransactionSigner;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  initSqrtPrice: bigint;
+  liquidityDelta: bigint;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  activationPoint: bigint | null;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type CreatePositionParams = {
-  owner: PublicKey;
-  payer: PublicKey;
-  pool: PublicKey;
-  positionNft: PublicKey;
+  owner: Address;
+  payer: TransactionSigner;
+  pool: Address;
+  positionNft: TransactionSigner;
 };
 
 export type UpdateDelegatePermissionParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  positionNftAccount: PublicKey;
-  delegate: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  positionNftAccount: Address;
+  delegate: Address;
   permission: number;
 };
 
 export type AddLiquidityParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  pool: PublicKey;
-  positionNftAccount: PublicKey;
-  liquidityDelta: BN;
-  maxAmountTokenA: BN;
-  maxAmountTokenB: BN;
-  tokenAAmountThreshold: BN;
-  tokenBAmountThreshold: BN;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  pool: Address;
+  positionNftAccount: Address;
+  liquidityDelta: bigint;
+  maxAmountTokenA: bigint;
+  maxAmountTokenB: bigint;
+  tokenAAmountThreshold: bigint;
+  tokenBAmountThreshold: bigint;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type CreatePositionAndAddLiquidity = {
-  owner: PublicKey;
-  pool: PublicKey;
-  positionNft: PublicKey;
-  liquidityDelta: BN;
-  maxAmountTokenA: BN;
-  maxAmountTokenB: BN;
-  tokenAAmountThreshold: BN;
-  tokenBAmountThreshold: BN;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  owner: TransactionSigner;
+  pool: Address;
+  positionNft: TransactionSigner;
+  liquidityDelta: bigint;
+  maxAmountTokenA: bigint;
+  maxAmountTokenB: bigint;
+  tokenAAmountThreshold: bigint;
+  tokenBAmountThreshold: bigint;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type LiquidityDeltaParams = {
-  maxAmountTokenA: BN;
-  maxAmountTokenB: BN;
-  sqrtPrice: BN;
-  sqrtMinPrice: BN;
-  sqrtMaxPrice: BN;
+  maxAmountTokenA: bigint;
+  maxAmountTokenB: bigint;
+  sqrtPrice: bigint;
+  sqrtMinPrice: bigint;
+  sqrtMaxPrice: bigint;
   tokenAInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   tokenBInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   collectFeeMode: CollectFeeMode;
-  tokenAAmount?: BN; // tokenA reserves for when the pool has already been created
-  tokenBAmount?: BN; // tokenB reserves for when the pool has already been created
-  liquidity?: BN; // used for when the pool has already been created
+  tokenAAmount?: bigint; // tokenA reserves for when the pool has already been created
+  tokenBAmount?: bigint; // tokenB reserves for when the pool has already been created
+  liquidity?: bigint; // used for when the pool has already been created
 };
 
 export type RemoveLiquidityParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  pool: PublicKey;
-  positionNftAccount: PublicKey;
-  liquidityDelta: BN;
-  tokenAAmountThreshold: BN;
-  tokenBAmountThreshold: BN;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  pool: Address;
+  positionNftAccount: Address;
+  liquidityDelta: bigint;
+  tokenAAmountThreshold: bigint;
+  tokenBAmountThreshold: bigint;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
   vestings: Array<{
-    account: PublicKey;
+    account: Address;
     vestingState: VestingState;
   }>;
-  currentPoint: BN;
+  currentPoint: bigint;
 };
 
 export type RemoveAllLiquidityParams = Omit<
@@ -365,120 +361,120 @@ export type RemoveAllLiquidityParams = Omit<
 >;
 
 export type BuildAddLiquidityParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  pool: PublicKey;
-  positionNftAccount: PublicKey;
-  liquidityDelta: BN;
-  tokenAAccount: PublicKey;
-  tokenBAccount: PublicKey;
-  tokenAAmountThreshold: BN;
-  tokenBAmountThreshold: BN;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  pool: Address;
+  positionNftAccount: Address;
+  liquidityDelta: bigint;
+  tokenAAccount: Address;
+  tokenBAccount: Address;
+  tokenAAmountThreshold: bigint;
+  tokenBAmountThreshold: bigint;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type BuildLiquidatePositionInstructionParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  positionNftAccount: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  positionNftAccount: Address;
   positionState: PositionState;
   poolState: PoolState;
-  tokenAAccount: PublicKey;
-  tokenBAccount: PublicKey;
-  tokenAAmountThreshold: BN;
-  tokenBAmountThreshold: BN;
+  tokenAAccount: Address;
+  tokenBAccount: Address;
+  tokenAAmountThreshold: bigint;
+  tokenBAmountThreshold: bigint;
   isSkipReward?: boolean;
 };
 
 export type BuildRemoveAllLiquidityInstructionParams = {
-  poolAuthority: PublicKey;
-  owner: PublicKey;
-  position: PublicKey;
-  pool: PublicKey;
-  positionNftAccount: PublicKey;
-  tokenAAccount: PublicKey;
-  tokenBAccount: PublicKey;
-  tokenAAmountThreshold: BN;
-  tokenBAmountThreshold: BN;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  poolAuthority: Address;
+  owner: TransactionSigner;
+  position: Address;
+  pool: Address;
+  positionNftAccount: Address;
+  tokenAAccount: Address;
+  tokenBAccount: Address;
+  tokenAAmountThreshold: bigint;
+  tokenBAmountThreshold: bigint;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type ClosePositionParams = {
-  owner: PublicKey;
-  pool: PublicKey;
-  position: PublicKey;
-  positionNftMint: PublicKey;
-  positionNftAccount: PublicKey;
+  owner: TransactionSigner;
+  pool: Address;
+  position: Address;
+  positionNftMint: Address;
+  positionNftAccount: Address;
 };
 
 export type RemoveAllLiquidityAndClosePositionParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  positionNftAccount: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  positionNftAccount: Address;
   poolState: PoolState;
   positionState: PositionState;
-  tokenAAmountThreshold: BN;
-  tokenBAmountThreshold: BN;
+  tokenAAmountThreshold: bigint;
+  tokenBAmountThreshold: bigint;
   vestings: Array<{
-    account: PublicKey;
+    account: Address;
     vestingState: VestingState;
   }>;
-  currentPoint: BN;
+  currentPoint: bigint;
   isSkipReward?: boolean;
 };
 
 export type MergePositionParams = {
-  owner: PublicKey;
-  positionA: PublicKey;
-  positionB: PublicKey;
+  owner: TransactionSigner;
+  positionA: Address;
+  positionB: Address;
   poolState: PoolState;
-  positionBNftAccount: PublicKey;
-  positionANftAccount: PublicKey;
+  positionBNftAccount: Address;
+  positionANftAccount: Address;
   positionBState: PositionState;
-  tokenAAmountAddLiquidityThreshold: BN;
-  tokenBAmountAddLiquidityThreshold: BN;
-  tokenAAmountRemoveLiquidityThreshold: BN;
-  tokenBAmountRemoveLiquidityThreshold: BN;
+  tokenAAmountAddLiquidityThreshold: bigint;
+  tokenBAmountAddLiquidityThreshold: bigint;
+  tokenAAmountRemoveLiquidityThreshold: bigint;
+  tokenBAmountRemoveLiquidityThreshold: bigint;
   positionBVestings: Array<{
-    account: PublicKey;
+    account: Address;
     vestingState: VestingState;
   }>;
-  currentPoint: BN;
+  currentPoint: bigint;
   isSkipReward?: boolean;
   tokenAInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   tokenBInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
 };
 
 export type GetQuoteParams = {
-  inAmount: BN;
-  inputTokenMint: PublicKey;
+  inAmount: bigint;
+  inputTokenMint: Address;
   slippage: number;
   poolState: PoolState;
-  currentTime: number;
-  currentSlot: number;
+  currentTime: bigint;
+  currentSlot: bigint;
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   tokenADecimal: number;
   tokenBDecimal: number;
@@ -486,17 +482,17 @@ export type GetQuoteParams = {
 };
 
 export type GetQuote2Params = {
-  inputTokenMint: PublicKey;
+  inputTokenMint: Address;
   slippage: number;
-  currentPoint: BN;
+  currentPoint: bigint;
   poolState: PoolState;
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   tokenADecimal: number;
   tokenBDecimal: number;
@@ -504,96 +500,94 @@ export type GetQuote2Params = {
 } & (
   | {
       swapMode: SwapMode.ExactIn;
-      amountIn: BN;
+      amountIn: bigint;
     }
   | {
       swapMode: SwapMode.PartialFill;
-      amountIn: BN;
+      amountIn: bigint;
     }
   | {
       swapMode: SwapMode.ExactOut;
-      amountOut: BN;
+      amountOut: bigint;
     }
 );
 
 export type SwapAmount = {
-  outputAmount: BN;
-  nextSqrtPrice: BN;
+  outputAmount: bigint;
+  nextSqrtPrice: bigint;
 };
-
-export type SwapResult2 = IdlTypes<CpAmmTypes>["swapResult2"];
 
 export interface Quote2Result extends SwapResult2 {
   priceImpact: Decimal;
-  minimumAmountOut?: BN;
-  maximumAmountIn?: BN;
+  minimumAmountOut?: bigint;
+  maximumAmountIn?: bigint;
 }
 
 export type SwapParams = {
-  payer: PublicKey;
-  pool: PublicKey;
-  inputTokenMint: PublicKey;
-  outputTokenMint: PublicKey;
-  amountIn: BN;
-  minimumAmountOut: BN;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
-  referralTokenAccount: PublicKey | null;
-  receiver?: PublicKey;
+  payer: TransactionSigner;
+  pool: Address;
+  inputTokenMint: Address;
+  outputTokenMint: Address;
+  amountIn: bigint;
+  minimumAmountOut: bigint;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
+  referralTokenAccount: Address | null;
+  receiver?: TransactionSigner;
 };
 
 export type Swap2Params = {
-  payer: PublicKey;
-  pool: PublicKey;
-  inputTokenMint: PublicKey;
-  outputTokenMint: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
-  referralTokenAccount: PublicKey | null;
-  receiver?: PublicKey;
+  payer: TransactionSigner;
+  pool: Address;
+  inputTokenMint: Address;
+  outputTokenMint: Address;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
+  referralTokenAccount: Address | null;
+  receiver?: TransactionSigner;
 } & (
   | {
       swapMode: SwapMode.ExactIn;
-      amountIn: BN;
-      minimumAmountOut: BN;
+      amountIn: bigint;
+      minimumAmountOut: bigint;
     }
   | {
       swapMode: SwapMode.PartialFill;
-      amountIn: BN;
-      minimumAmountOut: BN;
+      amountIn: bigint;
+      minimumAmountOut: bigint;
     }
   | {
       swapMode: SwapMode.ExactOut;
-      amountOut: BN;
-      maximumAmountIn: BN;
+      amountOut: bigint;
+      maximumAmountIn: bigint;
     }
 );
 
 type _LockPositionParams = {
-  owner: PublicKey;
-  payer: PublicKey;
-  position: PublicKey;
-  positionNftAccount: PublicKey;
-  pool: PublicKey;
-  cliffPoint: BN | null;
-  periodFrequency: BN;
-  cliffUnlockLiquidity: BN;
-  liquidityPerPeriod: BN;
+  owner: TransactionSigner;
+  payer: TransactionSigner;
+  position: Address;
+  positionNftAccount: Address;
+  pool: Address;
+  cliffPoint: bigint | null;
+  periodFrequency: bigint;
+  cliffUnlockLiquidity: bigint;
+  liquidityPerPeriod: bigint;
   numberOfPeriod: number;
 };
 
 export type LockPositionParams =
   | (_LockPositionParams & {
       innerPosition?: false;
-      vestingAccount: PublicKey;
+      vestingAccount: TransactionSigner;
     }) // lockPosition
   | (_LockPositionParams & {
       innerPosition: true;
@@ -601,225 +595,225 @@ export type LockPositionParams =
     }); // lockInnerPosition
 
 export type SetupFeeClaimAccountsParams = {
-  payer: PublicKey;
-  owner: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
-  receiver?: PublicKey;
-  tempWSolAccount?: PublicKey;
+  payer: TransactionSigner;
+  owner: TransactionSigner;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
+  receiver?: Address;
+  tempWSolAccount?: TransactionSigner;
 };
 
 export type ClaimPositionFeeInstructionParams = {
-  owner: PublicKey;
-  poolAuthority: PublicKey;
-  pool: PublicKey;
-  position: PublicKey;
-  positionNftAccount: PublicKey;
-  tokenAAccount: PublicKey;
-  tokenBAccount: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
+  owner: TransactionSigner;
+  poolAuthority: Address;
+  pool: Address;
+  position: Address;
+  positionNftAccount: Address;
+  tokenAAccount: Address;
+  tokenBAccount: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
 };
 
 export type ClaimPositionFeeParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  pool: PublicKey;
-  positionNftAccount: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
-  receiver?: PublicKey;
-  feePayer?: PublicKey;
-  tempWSolAccount?: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  pool: Address;
+  positionNftAccount: Address;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
+  receiver?: Address;
+  feePayer?: TransactionSigner;
+  tempWSolAccount?: TransactionSigner;
 };
 
 export type ClaimPositionFeeParams2 = {
-  owner: PublicKey;
-  position: PublicKey;
-  pool: PublicKey;
-  positionNftAccount: PublicKey;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  tokenAVault: PublicKey;
-  tokenBVault: PublicKey;
-  tokenAProgram: PublicKey;
-  tokenBProgram: PublicKey;
-  receiver: PublicKey;
-  feePayer?: PublicKey;
+  owner: TransactionSigner;
+  position: Address;
+  pool: Address;
+  positionNftAccount: Address;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  tokenAVault: Address;
+  tokenBVault: Address;
+  tokenAProgram: Address;
+  tokenBProgram: Address;
+  receiver: Address;
+  feePayer?: TransactionSigner;
 };
 
 export type ClosePositionInstructionParams = {
-  owner: PublicKey;
-  poolAuthority: PublicKey;
-  pool: PublicKey;
-  position: PublicKey;
-  positionNftMint: PublicKey;
-  positionNftAccount: PublicKey;
+  owner: TransactionSigner;
+  poolAuthority: Address;
+  pool: Address;
+  position: Address;
+  positionNftMint: Address;
+  positionNftAccount: Address;
 };
 
 export type InitializeRewardParams = {
   rewardIndex: number; // 0: for creators or admins, 1: for admins only
-  rewardDuration: BN;
-  pool: PublicKey;
-  rewardMint: PublicKey;
-  funder: PublicKey;
-  payer: PublicKey;
-  creator: PublicKey;
-  rewardMintProgram: PublicKey;
+  rewardDuration: bigint;
+  pool: Address;
+  rewardMint: Address;
+  funder: Address;
+  payer: TransactionSigner;
+  creator: TransactionSigner;
+  rewardMintProgram: Address;
 };
 
 export type InitializeAndFundReward = {
   rewardIndex: number; // 0: for creators or admins, 1: for admins only
-  rewardDuration: BN;
-  pool: PublicKey;
-  creator: PublicKey;
-  payer: PublicKey;
-  rewardMint: PublicKey;
+  rewardDuration: bigint;
+  pool: Address;
+  creator: TransactionSigner;
+  payer: TransactionSigner;
+  rewardMint: Address;
   carryForward: boolean;
-  amount: BN;
-  rewardMintProgram: PublicKey;
+  amount: bigint;
+  rewardMintProgram: Address;
 };
 
 export type UpdateRewardDurationParams = {
-  pool: PublicKey;
-  signer: PublicKey;
+  pool: Address;
+  signer: TransactionSigner;
   rewardIndex: number;
-  newDuration: BN;
+  newDuration: bigint;
 };
 
 export type UpdateRewardFunderParams = {
-  pool: PublicKey;
-  signer: PublicKey;
+  pool: Address;
+  signer: TransactionSigner;
   rewardIndex: number;
-  newFunder: PublicKey;
+  newFunder: Address;
 };
 
 export type FundRewardParams = {
-  funder: PublicKey;
+  funder: TransactionSigner;
   rewardIndex: number;
-  pool: PublicKey;
+  pool: Address;
   carryForward: boolean;
-  amount: BN;
-  rewardMint: PublicKey;
-  rewardVault: PublicKey;
-  rewardMintProgram: PublicKey;
+  amount: bigint;
+  rewardMint: Address;
+  rewardVault: Address;
+  rewardMintProgram: Address;
 };
 
 export type WithdrawIneligibleRewardParams = {
   rewardIndex: number;
-  pool: PublicKey;
-  funder: PublicKey;
+  pool: Address;
+  funder: TransactionSigner;
 };
 
 export type WithdrawDeadLiquidityRewardParams = {
   rewardIndex: number;
-  pool: PublicKey;
-  funder: PublicKey;
+  pool: Address;
+  funder: TransactionSigner;
 };
 
 export type ClaimRewardParams = {
-  user: PublicKey;
-  position: PublicKey;
+  user: TransactionSigner;
+  position: Address;
   poolState: PoolState;
   positionState: PositionState;
-  positionNftAccount: PublicKey;
+  positionNftAccount: Address;
   rewardIndex: number;
   isSkipReward: boolean;
-  feePayer?: PublicKey;
+  feePayer?: TransactionSigner;
 };
 
 export type RefreshVestingParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  positionNftAccount: PublicKey;
-  pool: PublicKey;
-  vestingAccounts: PublicKey[];
+  owner: Address;
+  position: Address;
+  positionNftAccount: Address;
+  pool: Address;
+  vestingAccounts: Address[];
 };
 
 export type PermanentLockParams = {
-  owner: PublicKey;
-  position: PublicKey;
-  positionNftAccount: PublicKey;
-  pool: PublicKey;
-  unlockedLiquidity: BN;
+  owner: TransactionSigner;
+  position: Address;
+  positionNftAccount: Address;
+  pool: Address;
+  unlockedLiquidity: bigint;
 };
 
 export type GetDepositQuoteParams = {
-  inAmount: BN;
+  inAmount: bigint;
   isTokenA: boolean;
-  minSqrtPrice: BN;
-  maxSqrtPrice: BN;
-  sqrtPrice: BN;
+  minSqrtPrice: bigint;
+  maxSqrtPrice: bigint;
+  sqrtPrice: bigint;
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   collectFeeMode: CollectFeeMode;
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  liquidity: BN;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  liquidity: bigint;
 };
 
 export type GetWithdrawQuoteParams = {
-  liquidityDelta: BN;
-  minSqrtPrice: BN;
-  maxSqrtPrice: BN;
-  sqrtPrice: BN;
+  liquidityDelta: bigint;
+  minSqrtPrice: bigint;
+  maxSqrtPrice: bigint;
+  sqrtPrice: bigint;
   tokenATokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   tokenBTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   };
   collectFeeMode: CollectFeeMode;
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  liquidity: BN;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  liquidity: bigint;
 };
 
 export type DepositQuote = {
-  actualInputAmount: BN;
-  consumedInputAmount: BN;
-  outputAmount: BN;
-  liquidityDelta: BN;
+  actualInputAmount: bigint;
+  consumedInputAmount: bigint;
+  outputAmount: bigint;
+  liquidityDelta: bigint;
 };
 
 export type WithdrawQuote = {
-  liquidityDelta: BN;
-  outAmountA: BN;
-  outAmountB: BN;
+  liquidityDelta: bigint;
+  outAmountA: bigint;
+  outAmountB: bigint;
 };
 
 export type DynamicFeeParams = {
-  volatilityAccumulator: BN;
+  volatilityAccumulator: bigint;
   binStep: number;
   variableFeeControl: number;
 };
 
 export type SplitPositionParams = {
-  firstPositionOwner: PublicKey;
-  secondPositionOwner: PublicKey;
-  pool: PublicKey;
-  firstPosition: PublicKey;
-  firstPositionNftAccount: PublicKey;
-  secondPosition: PublicKey;
-  secondPositionNftAccount: PublicKey;
+  firstPositionOwner: TransactionSigner;
+  secondPositionOwner: TransactionSigner;
+  pool: Address;
+  firstPosition: Address;
+  firstPositionNftAccount: Address;
+  secondPosition: Address;
+  secondPositionNftAccount: Address;
   permanentLockedLiquidityPercentage: number;
   unlockedLiquidityPercentage: number;
   feeAPercentage: number;
@@ -830,13 +824,13 @@ export type SplitPositionParams = {
 };
 
 export type SplitPosition2Params = {
-  firstPositionOwner: PublicKey;
-  secondPositionOwner: PublicKey;
-  pool: PublicKey;
-  firstPosition: PublicKey;
-  firstPositionNftAccount: PublicKey;
-  secondPosition: PublicKey;
-  secondPositionNftAccount: PublicKey;
+  firstPositionOwner: TransactionSigner;
+  secondPositionOwner: TransactionSigner;
+  pool: Address;
+  firstPosition: Address;
+  firstPositionNftAccount: Address;
+  secondPosition: Address;
+  secondPositionNftAccount: Address;
   numerator: number;
 };
 
@@ -847,67 +841,73 @@ export interface BaseFeeHandler {
     feeVersion: number,
   ): boolean;
   getCurrentBaseFeeNumerator(
-    currentPoint: BN,
-    activationPoint: BN,
-    initSqrtPrice: BN,
-    currentSqrtPrice: BN,
-  ): BN;
-  validateBaseFeeIsStatic(currentPoint: BN, activationPoint: BN): boolean;
-  getMinFeeNumerator(): BN;
-  getMaxFeeNumerator(): BN;
+    currentPoint: bigint,
+    activationPoint: bigint,
+    initSqrtPrice: bigint,
+    currentSqrtPrice: bigint,
+  ): bigint;
+  validateBaseFeeIsStatic(
+    currentPoint: bigint,
+    activationPoint: bigint,
+  ): boolean;
+  getMinFeeNumerator(): bigint;
+  getMaxFeeNumerator(): bigint;
 }
 
 export interface FeeOnAmountResult {
-  amount: BN;
-  claimingFee: BN;
-  compoundingFee: BN;
-  protocolFee: BN;
-  referralFee: BN;
+  amount: bigint;
+  claimingFee: bigint;
+  compoundingFee: bigint;
+  protocolFee: bigint;
+  referralFee: bigint;
 }
 
 export interface SplitFees {
-  claimingFee: BN;
-  compoundingFee: BN;
-  protocolFee: BN;
-  referralFee: BN;
+  claimingFee: bigint;
+  compoundingFee: bigint;
+  protocolFee: bigint;
+  referralFee: bigint;
 }
 
 export type InitialPoolInformation = {
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  sqrtPrice: BN;
-  initialLiquidity: BN;
-  sqrtMinPrice: BN;
-  sqrtMaxPrice: BN;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  sqrtPrice: bigint;
+  initialLiquidity: bigint;
+  sqrtMinPrice: bigint;
+  sqrtMaxPrice: bigint;
 };
 
 export interface SwapAmountFromInput {
-  outputAmount: BN;
-  nextSqrtPrice: BN;
-  amountLeft: BN;
+  outputAmount: bigint;
+  nextSqrtPrice: bigint;
+  amountLeft: bigint;
 }
 
 export interface SwapAmountFromOutput {
-  inputAmount: BN;
-  nextSqrtPrice: BN;
+  inputAmount: bigint;
+  nextSqrtPrice: bigint;
 }
 
 export interface LiquidityHandler {
-  getAmountsForModifyLiquidity(liquidityDelta: BN, round: Rounding): [BN, BN];
+  getAmountsForModifyLiquidity(
+    liquidityDelta: bigint,
+    round: Rounding,
+  ): [bigint, bigint];
 
-  calculateAtoBFromAmountIn(amountIn: BN): SwapAmountFromInput;
+  calculateAtoBFromAmountIn(amountIn: bigint): SwapAmountFromInput;
 
-  calculateBtoAFromAmountIn(amountIn: BN): SwapAmountFromInput;
+  calculateBtoAFromAmountIn(amountIn: bigint): SwapAmountFromInput;
 
-  calculateAtoBFromPartialAmountIn(amountIn: BN): SwapAmountFromInput;
+  calculateAtoBFromPartialAmountIn(amountIn: bigint): SwapAmountFromInput;
 
-  calculateBtoAFromPartialAmountIn(amountIn: BN): SwapAmountFromInput;
+  calculateBtoAFromPartialAmountIn(amountIn: bigint): SwapAmountFromInput;
 
-  calculateAtoBFromAmountOut(amountOut: BN): SwapAmountFromOutput;
+  calculateAtoBFromAmountOut(amountOut: bigint): SwapAmountFromOutput;
 
-  calculateBtoAFromAmountOut(amountOut: BN): SwapAmountFromOutput;
+  calculateBtoAFromAmountOut(amountOut: bigint): SwapAmountFromOutput;
 
-  getNextSqrtPrice(nextSqrtPrice: BN): BN;
+  getNextSqrtPrice(nextSqrtPrice: bigint): bigint;
 
-  getMaxAmountIn(tradeDirection: TradeDirection): BN;
+  getMaxAmountIn(tradeDirection: TradeDirection): bigint;
 }

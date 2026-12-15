@@ -1,12 +1,12 @@
 {
   "compilerOptions": {
     "strict": true,
-    "strictNullChecks": false,
-    "target": "es6",
+    "target": "es2020",
     "lib": [
-      "es2015"
+      "es2020"
     ],
-    "module": "commonjs",
+    "module": "esnext",
+    "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,

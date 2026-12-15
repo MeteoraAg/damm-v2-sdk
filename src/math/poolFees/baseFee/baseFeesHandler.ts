@@ -1,4 +1,4 @@
-import BN from "bn.js";
+import type { ReadonlyUint8Array } from "@solana/kit";
 import {
   BaseFeeMode,
   CollectFeeMode,
@@ -33,11 +33,11 @@ import { InvalidBaseFeeModeError } from "../../../errors";
  */
 export class FeeRateLimiter implements BaseFeeHandler {
   constructor(
-    public cliffFeeNumerator: BN,
+    public cliffFeeNumerator: bigint,
     public feeIncrementBps: number,
     public maxFeeBps: number,
     public maxLimiterDuration: number,
-    public referenceAmount: BN,
+    public referenceAmount: bigint,
   ) {}
 
   validate(
@@ -49,23 +49,26 @@ export class FeeRateLimiter implements BaseFeeHandler {
   }
 
   getCurrentBaseFeeNumerator(
-    _currentPoint: BN,
-    _activationPoint: BN,
-    _initSqrtPrice: BN,
-    _currentSqrtPrice: BN,
-  ): BN {
+    _currentPoint: bigint,
+    _activationPoint: bigint,
+    _initSqrtPrice: bigint,
+    _currentSqrtPrice: bigint,
+  ): bigint {
     return this.cliffFeeNumerator;
   }
 
-  validateBaseFeeIsStatic(_currentPoint: BN, _activationPoint: BN): boolean {
+  validateBaseFeeIsStatic(
+    _currentPoint: bigint,
+    _activationPoint: bigint,
+  ): boolean {
     return true;
   }
 
-  getMinFeeNumerator(): BN {
+  getMinFeeNumerator(): bigint {
     return this.cliffFeeNumerator;
   }
 
-  getMaxFeeNumerator(): BN {
+  getMaxFeeNumerator(): bigint {
     return this.cliffFeeNumerator;
   }
 }
@@ -75,10 +78,10 @@ export class FeeRateLimiter implements BaseFeeHandler {
  */
 export class FeeTimeScheduler implements BaseFeeHandler {
   constructor(
-    public cliffFeeNumerator: BN,
+    public cliffFeeNumerator: bigint,
     public numberOfPeriod: number,
-    public periodFrequency: BN,
-    public reductionFactor: BN,
+    public periodFrequency: bigint,
+    public reductionFactor: bigint,
     public feeTimeSchedulerMode: BaseFeeMode,
   ) {}
 
@@ -98,11 +101,11 @@ export class FeeTimeScheduler implements BaseFeeHandler {
   }
 
   getCurrentBaseFeeNumerator(
-    currentPoint: BN,
-    activationPoint: BN,
-    _initSqrtPrice: BN,
-    _currentSqrtPrice: BN,
-  ): BN {
+    currentPoint: bigint,
+    activationPoint: bigint,
+    _initSqrtPrice: bigint,
+    _currentSqrtPrice: bigint,
+  ): bigint {
     return getFeeTimeBaseFeeNumerator(
       this.cliffFeeNumerator,
       this.numberOfPeriod,
@@ -114,16 +117,19 @@ export class FeeTimeScheduler implements BaseFeeHandler {
     );
   }
 
-  validateBaseFeeIsStatic(currentPoint: BN, activationPoint: BN): boolean {
+  validateBaseFeeIsStatic(
+    currentPoint: bigint,
+    activationPoint: bigint,
+  ): boolean {
     return validateFeeTimeSchedulerBaseFeeIsStatic(
       currentPoint,
       activationPoint,
-      new BN(this.numberOfPeriod),
+      BigInt(this.numberOfPeriod),
       this.periodFrequency,
     );
   }
 
-  getMinFeeNumerator(): BN {
+  getMinFeeNumerator(): bigint {
     return getFeeTimeMinBaseFeeNumerator(
       this.cliffFeeNumerator,
       this.numberOfPeriod,
@@ -132,7 +138,7 @@ export class FeeTimeScheduler implements BaseFeeHandler {
     );
   }
 
-  getMaxFeeNumerator(): BN {
+  getMaxFeeNumerator(): bigint {
     return this.cliffFeeNumerator;
   }
 }
@@ -142,11 +148,11 @@ export class FeeTimeScheduler implements BaseFeeHandler {
  */
 export class FeeMarketCapScheduler implements BaseFeeHandler {
   constructor(
-    public cliffFeeNumerator: BN,
+    public cliffFeeNumerator: bigint,
     public numberOfPeriod: number,
     public sqrtPriceStepBps: number,
     public schedulerExpirationDuration: number,
-    public reductionFactor: BN,
+    public reductionFactor: bigint,
     public feeMarketCapSchedulerMode: BaseFeeMode,
   ) {}
 
@@ -158,20 +164,20 @@ export class FeeMarketCapScheduler implements BaseFeeHandler {
     return validateFeeMarketCapScheduler(
       this.cliffFeeNumerator,
       this.numberOfPeriod,
-      new BN(this.sqrtPriceStepBps),
+      BigInt(this.sqrtPriceStepBps),
       this.reductionFactor,
-      new BN(this.schedulerExpirationDuration),
+      BigInt(this.schedulerExpirationDuration),
       this.feeMarketCapSchedulerMode,
       feeVersion,
     );
   }
 
   getCurrentBaseFeeNumerator(
-    currentPoint: BN,
-    activationPoint: BN,
-    initSqrtPrice: BN,
-    currentSqrtPrice: BN,
-  ): BN {
+    currentPoint: bigint,
+    activationPoint: bigint,
+    initSqrtPrice: bigint,
+    currentSqrtPrice: bigint,
+  ): bigint {
     return getFeeMarketCapBaseFeeNumerator(
       this.cliffFeeNumerator,
       this.numberOfPeriod,
@@ -186,15 +192,18 @@ export class FeeMarketCapScheduler implements BaseFeeHandler {
     );
   }
 
-  validateBaseFeeIsStatic(currentPoint: BN, activationPoint: BN): boolean {
+  validateBaseFeeIsStatic(
+    currentPoint: bigint,
+    activationPoint: bigint,
+  ): boolean {
     return validateFeeMarketCapBaseFeeIsStatic(
       currentPoint,
       activationPoint,
-      new BN(this.schedulerExpirationDuration),
+      BigInt(this.schedulerExpirationDuration),
     );
   }
 
-  getMinFeeNumerator(): BN {
+  getMinFeeNumerator(): bigint {
     return getFeeMarketCapMinBaseFeeNumerator(
       this.cliffFeeNumerator,
       this.numberOfPeriod,
@@ -203,7 +212,7 @@ export class FeeMarketCapScheduler implements BaseFeeHandler {
     );
   }
 
-  getMaxFeeNumerator(): BN {
+  getMaxFeeNumerator(): bigint {
     return this.cliffFeeNumerator;
   }
 }
@@ -214,10 +223,9 @@ export class FeeMarketCapScheduler implements BaseFeeHandler {
  * @returns Base fee handler instance
  */
 export function getBaseFeeHandlerFromPodAlignedData(
-  rawData: number[],
+  data: ReadonlyUint8Array,
 ): BaseFeeHandler {
-  const data = Buffer.from(rawData);
-  const modeIndex = data.readUInt8(8); // offset 8 for poolFees pod format
+  const modeIndex = data[8]; // offset 8 for poolFees pod format
   const baseFeeMode = modeIndex as BaseFeeMode;
 
   switch (baseFeeMode) {
@@ -266,10 +274,9 @@ export function getBaseFeeHandlerFromPodAlignedData(
  * @returns Base fee handler instance
  */
 export function getBaseFeeHandlerFromBorshData(
-  rawData: number[],
+  data: ReadonlyUint8Array,
 ): BaseFeeHandler {
-  const data = Buffer.from(rawData);
-  const modeIndex = data.readUInt8(data.length - 1);
+  const modeIndex = data[data.length - 1];
   const baseFeeMode = modeIndex as BaseFeeMode;
 
   switch (baseFeeMode) {

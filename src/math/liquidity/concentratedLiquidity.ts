@@ -1,5 +1,4 @@
-import BN from "bn.js";
-import { InitialPoolInformation, PoolState, Rounding } from "../../types";
+import { InitialPoolInformation, Rounding } from "../../types";
 import { SCALE_OFFSET } from "../../constants";
 import { mulDiv } from "../utilsMath";
 import {
@@ -10,17 +9,17 @@ import {
 
 /**
  * Compute the initial pool information for a concentrated liquidity pool.
- * @param sqrtMinPrice The minimum sqrt price (BN)
- * @param sqrtMaxPrice The maximum sqrt price (BN)
- * @param sqrtPrice The current sqrt price (BN)
- * @param liquidity The initial liquidity (BN)
+ * @param sqrtMinPrice The minimum sqrt price (bigint)
+ * @param sqrtMaxPrice The maximum sqrt price (bigint)
+ * @param sqrtPrice The current sqrt price (bigint)
+ * @param liquidity The initial liquidity (bigint)
  * @returns InitialPoolInformation object
  */
 export function getInitialConcentratedLiquidityPoolInformation(
-  sqrtMinPrice: BN,
-  sqrtMaxPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
+  sqrtMinPrice: bigint,
+  sqrtMaxPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
 ): InitialPoolInformation {
   // BASE TOKEN: delta A between sqrt_price and sqrt_max_price
   const tokenAAmount = getAmountAFromLiquidityDeltaForConcentratedLiquidity(
@@ -51,20 +50,20 @@ export function getInitialConcentratedLiquidityPoolInformation(
 /**
  * Get the amounts for modifying liquidity in a concentrated liquidity pool.
  * Equivalent to the Rust function `get_amounts_for_modify_liquidity`.
- * @param sqrtPrice - The current sqrt price (BN)
- * @param sqrtMinPrice - The minimum sqrt price (BN)
- * @param sqrtMaxPrice - The maximum sqrt price (BN)
- * @param liquidityDelta - The liquidity delta being added/removed (BN)
+ * @param sqrtPrice - The current sqrt price (bigint)
+ * @param sqrtMinPrice - The minimum sqrt price (bigint)
+ * @param sqrtMaxPrice - The maximum sqrt price (bigint)
+ * @param liquidityDelta - The liquidity delta being added/removed (bigint)
  * @param round - Rounding type (Rounding)
- * @returns [tokenAAmount, tokenBAmount] tuple as BNs
+ * @returns [tokenAAmount, tokenBAmount] tuple as bigints
  */
 export function getAmountsForModifyForConcentratedLiquidity(
-  sqrtPrice: BN,
-  sqrtMinPrice: BN,
-  sqrtMaxPrice: BN,
-  liquidityDelta: BN,
+  sqrtPrice: bigint,
+  sqrtMinPrice: bigint,
+  sqrtMaxPrice: bigint,
+  liquidityDelta: bigint,
   round: Rounding,
-): [BN, BN] {
+): [bigint, bigint] {
   // tokenAAmount: ΔA between sqrtPrice and sqrtMaxPrice
   const tokenAAmount = getAmountAFromLiquidityDeltaForConcentratedLiquidity(
     sqrtPrice,
@@ -91,14 +90,14 @@ export function getAmountsForModifyForConcentratedLiquidity(
  * @returns The swap result from exact input
  */
 export function calculateAtoBFromAmountInForConcentratedLiquidity(
-  sqrtMinPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountIn: BN,
+  sqrtMinPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountIn: bigint,
 ): {
-  outputAmount: BN;
-  nextSqrtPrice: BN;
-  amountLeft: BN;
+  outputAmount: bigint;
+  nextSqrtPrice: bigint;
+  amountLeft: bigint;
 } {
   // finding new target price
   const nextSqrtPrice = getNextSqrtPriceFromInput(
@@ -108,7 +107,7 @@ export function calculateAtoBFromAmountInForConcentratedLiquidity(
     true,
   );
 
-  if (nextSqrtPrice.lt(sqrtMinPrice)) {
+  if (nextSqrtPrice < sqrtMinPrice) {
     throw new PriceRangeViolationError();
   }
 
@@ -123,7 +122,7 @@ export function calculateAtoBFromAmountInForConcentratedLiquidity(
   return {
     outputAmount,
     nextSqrtPrice,
-    amountLeft: new BN(0),
+    amountLeft: 0n,
   };
 }
 
@@ -134,14 +133,14 @@ export function calculateAtoBFromAmountInForConcentratedLiquidity(
  * @returns The swap result from exact input
  */
 export function calculateBtoAFromAmountInForConcentratedLiquidity(
-  sqrtMaxPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountIn: BN,
+  sqrtMaxPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountIn: bigint,
 ): {
-  outputAmount: BN;
-  nextSqrtPrice: BN;
-  amountLeft: BN;
+  outputAmount: bigint;
+  nextSqrtPrice: bigint;
+  amountLeft: bigint;
 } {
   // finding new target price
   const nextSqrtPrice = getNextSqrtPriceFromInput(
@@ -151,7 +150,7 @@ export function calculateBtoAFromAmountInForConcentratedLiquidity(
     false,
   );
 
-  if (nextSqrtPrice.gt(sqrtMaxPrice)) {
+  if (nextSqrtPrice > sqrtMaxPrice) {
     throw new PriceRangeViolationError();
   }
 
@@ -166,7 +165,7 @@ export function calculateBtoAFromAmountInForConcentratedLiquidity(
   return {
     outputAmount,
     nextSqrtPrice,
-    amountLeft: new BN(0),
+    amountLeft: 0n,
   };
 }
 
@@ -177,14 +176,14 @@ export function calculateBtoAFromAmountInForConcentratedLiquidity(
  * @returns The swap result from partial input
  */
 export function calculateAtoBFromPartialAmountInForConcentratedLiquidity(
-  sqrtMinPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountIn: BN,
+  sqrtMinPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountIn: bigint,
 ): {
-  outputAmount: BN;
-  nextSqrtPrice: BN;
-  amountLeft: BN;
+  outputAmount: bigint;
+  nextSqrtPrice: bigint;
+  amountLeft: bigint;
 } {
   const maxAmountIn = getAmountAFromLiquidityDeltaForConcentratedLiquidity(
     sqrtMinPrice,
@@ -193,10 +192,10 @@ export function calculateAtoBFromPartialAmountInForConcentratedLiquidity(
     Rounding.Up,
   );
 
-  let consumedInAmount: BN;
-  let nextSqrtPrice: BN;
+  let consumedInAmount: bigint;
+  let nextSqrtPrice: bigint;
 
-  if (amountIn.gte(maxAmountIn)) {
+  if (amountIn >= maxAmountIn) {
     consumedInAmount = maxAmountIn;
     nextSqrtPrice = sqrtMinPrice;
   } else {
@@ -216,7 +215,7 @@ export function calculateAtoBFromPartialAmountInForConcentratedLiquidity(
     Rounding.Down,
   );
 
-  const amountLeft = amountIn.sub(consumedInAmount);
+  const amountLeft = amountIn - consumedInAmount;
 
   return {
     outputAmount,
@@ -232,14 +231,14 @@ export function calculateAtoBFromPartialAmountInForConcentratedLiquidity(
  * @returns The swap result from partial input
  */
 export function calculateBtoAFromPartialAmountInForConcentratedLiquidity(
-  sqrtMaxPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountIn: BN,
+  sqrtMaxPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountIn: bigint,
 ): {
-  outputAmount: BN;
-  nextSqrtPrice: BN;
-  amountLeft: BN;
+  outputAmount: bigint;
+  nextSqrtPrice: bigint;
+  amountLeft: bigint;
 } {
   const maxAmountIn = getAmountBFromLiquidityDeltaForConcentratedLiquidity(
     sqrtPrice,
@@ -248,10 +247,10 @@ export function calculateBtoAFromPartialAmountInForConcentratedLiquidity(
     Rounding.Up,
   );
 
-  let consumedInAmount: BN;
-  let nextSqrtPrice: BN;
+  let consumedInAmount: bigint;
+  let nextSqrtPrice: bigint;
 
-  if (amountIn.gte(maxAmountIn)) {
+  if (amountIn >= maxAmountIn) {
     consumedInAmount = maxAmountIn;
     nextSqrtPrice = sqrtMaxPrice;
   } else {
@@ -271,7 +270,7 @@ export function calculateBtoAFromPartialAmountInForConcentratedLiquidity(
     Rounding.Down,
   );
 
-  const amountLeft = amountIn.sub(consumedInAmount);
+  const amountLeft = amountIn - consumedInAmount;
 
   return {
     outputAmount,
@@ -287,11 +286,11 @@ export function calculateBtoAFromPartialAmountInForConcentratedLiquidity(
  * @returns The swap result from exact output
  */
 export function calculateAtoBFromAmountOutForConcentratedLiquidity(
-  sqrtMinPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountOut: BN,
-): { inputAmount: BN; nextSqrtPrice: BN } {
+  sqrtMinPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountOut: bigint,
+): { inputAmount: bigint; nextSqrtPrice: bigint } {
   const nextSqrtPrice = getNextSqrtPriceFromOutput(
     sqrtPrice,
     liquidity,
@@ -299,7 +298,7 @@ export function calculateAtoBFromAmountOutForConcentratedLiquidity(
     true,
   );
 
-  if (nextSqrtPrice.lt(sqrtMinPrice)) {
+  if (nextSqrtPrice < sqrtMinPrice) {
     throw new PriceRangeViolationError();
   }
 
@@ -323,11 +322,11 @@ export function calculateAtoBFromAmountOutForConcentratedLiquidity(
  * @returns The swap result from exact output
  */
 export function calculateBtoAFromAmountOutForConcentratedLiquidity(
-  sqrtMaxPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountOut: BN,
-): { inputAmount: BN; nextSqrtPrice: BN } {
+  sqrtMaxPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountOut: bigint,
+): { inputAmount: bigint; nextSqrtPrice: bigint } {
   const nextSqrtPrice = getNextSqrtPriceFromOutput(
     sqrtPrice,
     liquidity,
@@ -335,7 +334,7 @@ export function calculateBtoAFromAmountOutForConcentratedLiquidity(
     false,
   );
 
-  if (nextSqrtPrice.gt(sqrtMaxPrice)) {
+  if (nextSqrtPrice > sqrtMaxPrice) {
     throw new PriceRangeViolationError();
   }
 
@@ -354,57 +353,57 @@ export function calculateBtoAFromAmountOutForConcentratedLiquidity(
 
 /**
  * Gets the delta amount of token_b for given liquidity and price range. (get_delta_amount_b_unsigned)
- * @param lowerSqrtPrice - lower sqrt price (BN)
- * @param upperSqrtPrice - upper sqrt price (BN)
- * @param liquidity - current liquidity (BN)
+ * @param lowerSqrtPrice - lower sqrt price (bigint)
+ * @param upperSqrtPrice - upper sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
  * @param rounding - rounding (Rounding)
- * @returns delta amount of token_b (BN)
+ * @returns delta amount of token_b (bigint)
  */
 export function getAmountBFromLiquidityDeltaForConcentratedLiquidity(
-  lowerSqrtPrice: BN,
-  upperSqrtPrice: BN,
-  liquidity: BN,
+  lowerSqrtPrice: bigint,
+  upperSqrtPrice: bigint,
+  liquidity: bigint,
   rounding: Rounding,
-): BN {
+): bigint {
   // delta_sqrt_price = upper_sqrt_price - lower_sqrt_price
-  const deltaSqrtPrice = upperSqrtPrice.sub(lowerSqrtPrice);
-  const prod = liquidity.mul(deltaSqrtPrice);
+  const deltaSqrtPrice = upperSqrtPrice - lowerSqrtPrice;
+  const prod = liquidity * deltaSqrtPrice;
 
   const shift = SCALE_OFFSET * 2;
 
   if (rounding === Rounding.Up) {
     // denominator = 1 << (SCALE_OFFSET * 2)
-    const denominator = new BN(1).ushln(shift);
+    const denominator = 1n << BigInt(shift);
     // result = ceil(prod / denominator)
-    const result = prod.add(denominator.subn(1)).div(denominator);
+    const result = (prod + (denominator - 1n)) / denominator;
     return result;
   } else {
     // result = prod >> (RESOLUTION * 2)
-    const result = prod.ushrn(shift);
+    const result = prod >> BigInt(shift);
     return result;
   }
 }
 
 /**
  * Computes L * (√P_upper - √P_lower) / (√P_upper * √P_lower) (get_delta_amount_a_unsigned)
- * @param lowerSqrtPrice - lower sqrt price (BN)
- * @param upperSqrtPrice - upper sqrt price (BN)
- * @param liquidity - current liquidity (BN)
+ * @param lowerSqrtPrice - lower sqrt price (bigint)
+ * @param upperSqrtPrice - upper sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
  * @param rounding - rounding (Rounding)
- * @returns delta amount of token_a (BN)
+ * @returns delta amount of token_a (bigint)
  */
 export function getAmountAFromLiquidityDeltaForConcentratedLiquidity(
-  lowerSqrtPrice: BN,
-  upperSqrtPrice: BN,
-  liquidity: BN,
+  lowerSqrtPrice: bigint,
+  upperSqrtPrice: bigint,
+  liquidity: bigint,
   rounding: Rounding,
-): BN {
+): bigint {
   const numerator1 = liquidity;
-  const numerator2 = upperSqrtPrice.sub(lowerSqrtPrice);
+  const numerator2 = upperSqrtPrice - lowerSqrtPrice;
 
-  const denominator = lowerSqrtPrice.mul(upperSqrtPrice);
+  const denominator = lowerSqrtPrice * upperSqrtPrice;
 
-  if (denominator.lte(new BN(0))) {
+  if (denominator <= 0n) {
     throw new MathOverflowError("Denominator must be greater than zero");
   }
 
@@ -414,22 +413,22 @@ export function getAmountAFromLiquidityDeltaForConcentratedLiquidity(
 
 /**
  * Gets the next sqrt price given an input amount of token_a or token_b
- * @param sqrtPrice - current sqrt price (BN)
- * @param liquidity - current liquidity (BN)
- * @param amountIn - input amount (BN)
+ * @param sqrtPrice - current sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
+ * @param amountIn - input amount (bigint)
  * @param aForB - true if swapping A for B, false if B for A
- * @returns next sqrt price (BN)
+ * @returns next sqrt price (bigint)
  */
 export function getNextSqrtPriceFromInput(
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountIn: BN,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountIn: bigint,
   aForB: boolean,
-): BN {
-  if (sqrtPrice.lte(new BN(0))) {
+): bigint {
+  if (sqrtPrice <= 0n) {
     throw new InvalidInputError("sqrtPrice must be greater than 0");
   }
-  if (liquidity.lte(new BN(0))) {
+  if (liquidity <= 0n) {
     throw new InvalidInputError("liquidity must be greater than 0");
   }
 
@@ -452,22 +451,22 @@ export function getNextSqrtPriceFromInput(
 
 /**
  * Gets the next sqrt price given an output amount of token_a or token_b.
- * @param sqrtPrice - current sqrt price (BN)
- * @param liquidity - current liquidity (BN)
- * @param amountOut - output amount (BN)
+ * @param sqrtPrice - current sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
+ * @param amountOut - output amount (bigint)
  * @param aForB - true if swapping A for B, false if B for A
- * @returns next sqrt price (BN)
+ * @returns next sqrt price (bigint)
  */
 export function getNextSqrtPriceFromOutput(
-  sqrtPrice: BN,
-  liquidity: BN,
-  amountOut: BN,
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amountOut: bigint,
   aForB: boolean,
-): BN {
-  if (sqrtPrice.lte(new BN(0))) {
+): bigint {
+  if (sqrtPrice <= 0n) {
     throw new InvalidInputError("sqrtPrice must be greater than 0");
   }
-  if (liquidity.lte(new BN(0))) {
+  if (liquidity <= 0n) {
     throw new InvalidInputError("liquidity must be greater than 0");
   }
 
@@ -489,25 +488,25 @@ export function getNextSqrtPriceFromOutput(
 /**
  * Gets the next sqrt price √P' given a delta of token_a, rounding up.
  * √P' = √P * L / (L + Δa * √P)
- * @param sqrtPrice - current sqrt price (BN)
- * @param liquidity - current liquidity (BN)
- * @param amount - delta of token_a (BN)
- * @returns next sqrt price (BN)
+ * @param sqrtPrice - current sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
+ * @param amount - delta of token_a (bigint)
+ * @returns next sqrt price (bigint)
  */
 export function getNextSqrtPriceFromAmountInARoundingUp(
-  sqrtPrice: BN,
-  liquidity: BN,
-  amount: BN,
-): BN {
-  if (amount.isZero()) {
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amount: bigint,
+): bigint {
+  if (amount === 0n) {
     return sqrtPrice;
   }
 
   // product = amountIn * sqrtPrice
-  const product = amount.mul(sqrtPrice);
+  const product = amount * sqrtPrice;
 
   // denominator = liquidity + product
-  const denominator = liquidity.add(product);
+  const denominator = liquidity + product;
 
   // result = mulDiv(liquidity, sqrtPrice, denominator, Rounding.Up)
   const result = mulDiv(liquidity, sqrtPrice, denominator, Rounding.Up);
@@ -518,25 +517,25 @@ export function getNextSqrtPriceFromAmountInARoundingUp(
 /**
  * Gets the next sqrt price √P' given a delta of token_a (output), rounding up.
  * √P' = √P * L / (L - Δa * √P)
- * @param sqrtPrice - current sqrt price (BN)
- * @param liquidity - current liquidity (BN)
- * @param amount - delta of token_a (BN)
- * @returns next sqrt price (BN)
+ * @param sqrtPrice - current sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
+ * @param amount - delta of token_a (bigint)
+ * @returns next sqrt price (bigint)
  */
 export function getNextSqrtPriceFromAmountOutARoundingUp(
-  sqrtPrice: BN,
-  liquidity: BN,
-  amount: BN,
-): BN {
-  if (amount.isZero()) {
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amount: bigint,
+): bigint {
+  if (amount === 0n) {
     return sqrtPrice;
   }
 
   // product = amount * sqrtPrice
-  const product = amount.mul(sqrtPrice);
+  const product = amount * sqrtPrice;
 
-  const denominator = liquidity.sub(product);
-  if (denominator.lte(new BN(0))) {
+  const denominator = liquidity - product;
+  if (denominator <= 0n) {
     throw new MathOverflowError("Denominator is zero or negative");
   }
 
@@ -547,21 +546,21 @@ export function getNextSqrtPriceFromAmountOutARoundingUp(
 /**
  * Gets the next sqrt price given a delta of token_b (input), rounding down.
  * √P' = √P + Δb / L
- * @param sqrtPrice - current sqrt price (BN)
- * @param liquidity - current liquidity (BN)
- * @param amount - delta of token_b (BN)
- * @returns next sqrt price (BN)
+ * @param sqrtPrice - current sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
+ * @param amount - delta of token_b (bigint)
+ * @returns next sqrt price (bigint)
  */
 export function getNextSqrtPriceFromAmountInBRoundingDown(
-  sqrtPrice: BN,
-  liquidity: BN,
-  amount: BN,
-): BN {
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amount: bigint,
+): bigint {
   // quotient = (amount << (SCALE_OFFSET * 2)) / liquidity
-  const quotient = amount.shln(SCALE_OFFSET * 2).div(liquidity);
+  const quotient = (amount << BigInt(SCALE_OFFSET * 2)) / liquidity;
 
   // result = sqrtPrice + quotient
-  const result = sqrtPrice.add(quotient);
+  const result = sqrtPrice + quotient;
 
   return result;
 }
@@ -569,24 +568,24 @@ export function getNextSqrtPriceFromAmountInBRoundingDown(
 /**
  * Gets the next sqrt price given a delta of token_b (output), rounding down.
  * √P' = √P - Δb / L
- * @param sqrtPrice - current sqrt price (BN)
- * @param liquidity - current liquidity (BN)
- * @param amount - delta of token_b (BN)
- * @returns next sqrt price (BN)
+ * @param sqrtPrice - current sqrt price (bigint)
+ * @param liquidity - current liquidity (bigint)
+ * @param amount - delta of token_b (bigint)
+ * @returns next sqrt price (bigint)
  */
 export function getNextSqrtPriceFromAmountOutBRoundingDown(
-  sqrtPrice: BN,
-  liquidity: BN,
-  amount: BN,
-): BN {
+  sqrtPrice: bigint,
+  liquidity: bigint,
+  amount: bigint,
+): bigint {
   // quotient = ceil((amount << (SCALE_OFFSET * 2)) / liquidity)
-  const numerator = amount.shln(SCALE_OFFSET * 2);
-  const quotient = numerator.add(liquidity).subn(1).div(liquidity);
+  const numerator = amount << BigInt(SCALE_OFFSET * 2);
+  const quotient = (numerator + liquidity - 1n) / liquidity;
 
   // result = sqrtPrice - quotient
-  const result = sqrtPrice.sub(quotient);
+  const result = sqrtPrice - quotient;
 
-  if (result.isNeg()) {
+  if (result < 0n) {
     throw new MathOverflowError("sqrt price cannot be negative");
   }
 
@@ -604,14 +603,14 @@ export function getNextSqrtPriceFromAmountOutBRoundingDown(
  * @returns The liquidity delta from amount A
  */
 export function getLiquidityDeltaFromAmountAForConcentratedLiquidity(
-  amountA: BN,
-  lowerSqrtPrice: BN, // current sqrt price
-  upperSqrtPrice: BN, // max sqrt price
-): BN {
-  const product = amountA.mul(lowerSqrtPrice).mul(upperSqrtPrice); // Q128.128
-  const denominator = upperSqrtPrice.sub(lowerSqrtPrice); // Q64.64
+  amountA: bigint,
+  lowerSqrtPrice: bigint, // current sqrt price
+  upperSqrtPrice: bigint, // max sqrt price
+): bigint {
+  const product = amountA * lowerSqrtPrice * upperSqrtPrice; // Q128.128
+  const denominator = upperSqrtPrice - lowerSqrtPrice; // Q64.64
 
-  return product.div(denominator);
+  return product / denominator;
 }
 
 /**
@@ -624,11 +623,11 @@ export function getLiquidityDeltaFromAmountAForConcentratedLiquidity(
  * @returns The liquidity delta from amount B
  */
 export function getLiquidityDeltaFromAmountBForConcentratedLiquidity(
-  amountB: BN,
-  lowerSqrtPrice: BN, // min sqrt price
-  upperSqrtPrice: BN, // current sqrt price,
-): BN {
-  const denominator = upperSqrtPrice.sub(lowerSqrtPrice);
-  const product = amountB.shln(128);
-  return product.div(denominator);
+  amountB: bigint,
+  lowerSqrtPrice: bigint, // min sqrt price
+  upperSqrtPrice: bigint, // current sqrt price,
+): bigint {
+  const denominator = upperSqrtPrice - lowerSqrtPrice;
+  const product = amountB << 128n;
+  return product / denominator;
 }

@@ -1,4 +1,3 @@
-import BN from "bn.js";
 import { BASIS_POINT_MAX, ONE_Q64 } from "../../../constants";
 import { pow } from "../../utilsMath";
 
@@ -10,13 +9,13 @@ import { pow } from "../../utilsMath";
  * @returns The fee numerator on linear fee scheduler.
  */
 export function getFeeNumeratorOnLinearFeeScheduler(
-  cliffFeeNumerator: BN,
-  reductionFactor: BN,
+  cliffFeeNumerator: bigint,
+  reductionFactor: bigint,
   period: number,
-): BN {
-  const reduction = new BN(period).mul(reductionFactor);
+): bigint {
+  const reduction = BigInt(period) * reductionFactor;
 
-  return cliffFeeNumerator.sub(reduction);
+  return cliffFeeNumerator - reduction;
 }
 
 /**
@@ -27,24 +26,24 @@ export function getFeeNumeratorOnLinearFeeScheduler(
  * @returns The fee numerator on exponential fee scheduler.
  */
 export function getFeeNumeratorOnExponentialFeeScheduler(
-  cliffFeeNumerator: BN,
-  reductionFactor: BN,
+  cliffFeeNumerator: bigint,
+  reductionFactor: bigint,
   period: number,
-): BN {
+): bigint {
   if (period === 0) {
     return cliffFeeNumerator;
   }
 
-  const basisPointMax = new BN(BASIS_POINT_MAX);
-  const bps = new BN(reductionFactor).shln(64).div(basisPointMax);
+  const basisPointMax = BigInt(BASIS_POINT_MAX);
+  const bps = (reductionFactor << 64n) / basisPointMax;
 
   // base = ONE_Q64 - bps (equivalent to 1 - reduction_factor/10_000 in Q64.64)
-  const base = ONE_Q64.sub(bps);
+  const base = ONE_Q64 - bps;
 
-  const result = pow(base, new BN(period));
+  const result = pow(base, BigInt(period));
 
   // final fee: cliffFeeNumerator * result >> 64
-  return cliffFeeNumerator.mul(result).div(ONE_Q64);
+  return (cliffFeeNumerator * result) / ONE_Q64;
 }
 
 /**
@@ -52,6 +51,6 @@ export function getFeeNumeratorOnExponentialFeeScheduler(
  * @param cliffFeeNumerator - The cliff fee numerator.
  * @returns The max base fee numerator.
  */
-export function getMaxBaseFeeNumerator(cliffFeeNumerator: BN): BN {
+export function getMaxBaseFeeNumerator(cliffFeeNumerator: bigint): bigint {
   return cliffFeeNumerator;
 }

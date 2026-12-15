@@ -1,147 +1,102 @@
-import BN from "bn.js";
+import type { ReadonlyUint8Array } from "@solana/kit";
 import {
-  BaseFeeMode,
-  BorshFeeMarketCapScheduler,
-  BorshFeeRateLimiter,
-  BorshFeeTimeScheduler,
-  PodAlignedFeeMarketCapScheduler,
-  PodAlignedFeeRateLimiter,
-  PodAlignedFeeTimeScheduler,
-} from "../types";
-import { BorshCoder, Idl } from "@coral-xyz/anchor";
-import CpAmmIDL from "../idl/cp_amm.json";
-
-export const cpAmmCoder = new BorshCoder(CpAmmIDL as Idl);
+  getBorshFeeMarketCapSchedulerDecoder,
+  getBorshFeeMarketCapSchedulerEncoder,
+  getBorshFeeRateLimiterDecoder,
+  getBorshFeeRateLimiterEncoder,
+  getBorshFeeTimeSchedulerDecoder,
+  getBorshFeeTimeSchedulerEncoder,
+  getPodAlignedFeeMarketCapSchedulerDecoder,
+  getPodAlignedFeeRateLimiterDecoder,
+  getPodAlignedFeeTimeSchedulerDecoder,
+  type BorshFeeMarketCapScheduler,
+  type BorshFeeRateLimiter,
+  type BorshFeeTimeScheduler,
+  type PodAlignedFeeMarketCapScheduler,
+  type PodAlignedFeeRateLimiter,
+  type PodAlignedFeeTimeScheduler,
+} from "../generated";
+import { BaseFeeMode } from "../types";
 
 export function encodeFeeTimeSchedulerParams(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  periodFrequency: BN,
-  reductionFactor: BN,
+  periodFrequency: bigint,
+  reductionFactor: bigint,
   baseFeeMode: BaseFeeMode,
-): Buffer {
-  const feeTimeScheduler = {
-    cliff_fee_numerator: new BN(cliffFeeNumerator.toString()),
-    number_of_period: numberOfPeriod,
-    period_frequency: new BN(periodFrequency.toString()),
-    reduction_factor: new BN(reductionFactor.toString()),
-    base_fee_mode: baseFeeMode,
-  };
-
-  return cpAmmCoder.types.encode("BorshFeeTimeScheduler", feeTimeScheduler);
+): ReadonlyUint8Array {
+  return getBorshFeeTimeSchedulerEncoder().encode({
+    cliffFeeNumerator,
+    numberOfPeriod,
+    periodFrequency,
+    reductionFactor,
+    baseFeeMode,
+  });
 }
 
 export function decodeFeeTimeSchedulerParams(
-  data: Buffer,
+  data: ReadonlyUint8Array,
 ): BorshFeeTimeScheduler {
-  const decoded = cpAmmCoder.types.decode("BorshFeeTimeScheduler", data);
-  return {
-    cliffFeeNumerator: decoded.cliff_fee_numerator,
-    numberOfPeriod: decoded.number_of_period,
-    periodFrequency: decoded.period_frequency,
-    reductionFactor: decoded.reduction_factor,
-    baseFeeMode: decoded.base_fee_mode,
-  };
+  return getBorshFeeTimeSchedulerDecoder().decode(data);
 }
 
 export function decodePodAlignedFeeTimeScheduler(
-  data: Buffer,
+  data: ReadonlyUint8Array,
 ): PodAlignedFeeTimeScheduler {
-  const decoded = cpAmmCoder.types.decode("PodAlignedFeeTimeScheduler", data);
-  return {
-    cliffFeeNumerator: decoded.cliff_fee_numerator,
-    numberOfPeriod: decoded.number_of_period,
-    periodFrequency: decoded.period_frequency,
-    reductionFactor: decoded.reduction_factor,
-    baseFeeMode: decoded.base_fee_mode,
-    padding: decoded.padding,
-  };
+  return getPodAlignedFeeTimeSchedulerDecoder().decode(data);
 }
 
 export function encodeFeeMarketCapSchedulerParams(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
   sqrtPriceStepBps: number,
   schedulerExpirationDuration: number,
-  reductionFactor: BN,
+  reductionFactor: bigint,
   baseFeeMode: BaseFeeMode,
-): Buffer {
-  const feeMarketCapScheduler = {
-    cliff_fee_numerator: new BN(cliffFeeNumerator.toString()),
-    number_of_period: numberOfPeriod,
-    sqrt_price_step_bps: sqrtPriceStepBps,
-    scheduler_expiration_duration: schedulerExpirationDuration,
-    reduction_factor: new BN(reductionFactor.toString()),
-    base_fee_mode: baseFeeMode,
-  };
-
-  return cpAmmCoder.types.encode(
-    "BorshFeeMarketCapScheduler",
-    feeMarketCapScheduler,
-  );
+): ReadonlyUint8Array {
+  return getBorshFeeMarketCapSchedulerEncoder().encode({
+    cliffFeeNumerator,
+    numberOfPeriod,
+    sqrtPriceStepBps,
+    schedulerExpirationDuration,
+    reductionFactor,
+    baseFeeMode,
+  });
 }
 
 export function decodeFeeMarketCapSchedulerParams(
-  data: Buffer,
+  data: ReadonlyUint8Array,
 ): BorshFeeMarketCapScheduler {
-  const decoded = cpAmmCoder.types.decode("BorshFeeMarketCapScheduler", data);
-  return {
-    cliffFeeNumerator: decoded.cliff_fee_numerator,
-    numberOfPeriod: decoded.number_of_period,
-    sqrtPriceStepBps: decoded.sqrt_price_step_bps,
-    schedulerExpirationDuration: decoded.scheduler_expiration_duration,
-    reductionFactor: decoded.reduction_factor,
-    baseFeeMode: decoded.base_fee_mode,
-  };
+  return getBorshFeeMarketCapSchedulerDecoder().decode(data);
 }
 
 export function decodePodAlignedFeeMarketCapScheduler(
-  data: Buffer,
+  data: ReadonlyUint8Array,
 ): PodAlignedFeeMarketCapScheduler {
-  const decoded = cpAmmCoder.types.decode(
-    "PodAlignedFeeMarketCapScheduler",
-    data,
-  );
-  return {
-    cliffFeeNumerator: decoded.cliff_fee_numerator,
-    numberOfPeriod: decoded.number_of_period,
-    sqrtPriceStepBps: decoded.sqrt_price_step_bps,
-    schedulerExpirationDuration: decoded.scheduler_expiration_duration,
-    reductionFactor: decoded.reduction_factor,
-    baseFeeMode: decoded.base_fee_mode,
-    padding: decoded.padding,
-  };
+  return getPodAlignedFeeMarketCapSchedulerDecoder().decode(data);
 }
 
 export function encodeFeeRateLimiterParams(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   feeIncrementBps: number,
   maxLimiterDuration: number,
   maxFeeBps: number,
-  referenceAmount: BN,
-): Buffer {
-  const feeRateLimiter = {
-    cliff_fee_numerator: new BN(cliffFeeNumerator.toString()),
-    fee_increment_bps: feeIncrementBps,
-    max_limiter_duration: maxLimiterDuration,
-    max_fee_bps: maxFeeBps,
-    reference_amount: new BN(referenceAmount.toString()),
-    base_fee_mode: BaseFeeMode.RateLimiter,
-  };
-
-  return cpAmmCoder.types.encode("BorshFeeRateLimiter", feeRateLimiter);
+  referenceAmount: bigint,
+): ReadonlyUint8Array {
+  return getBorshFeeRateLimiterEncoder().encode({
+    cliffFeeNumerator,
+    feeIncrementBps,
+    maxLimiterDuration,
+    maxFeeBps,
+    referenceAmount,
+    baseFeeMode: BaseFeeMode.RateLimiter,
+  });
 }
 
-export function decodeFeeRateLimiterParams(data: Buffer): BorshFeeRateLimiter {
-  const decoded = cpAmmCoder.types.decode("BorshFeeRateLimiter", data);
-  return {
-    cliffFeeNumerator: decoded.cliff_fee_numerator,
-    feeIncrementBps: decoded.fee_increment_bps,
-    maxLimiterDuration: decoded.max_limiter_duration,
-    maxFeeBps: decoded.max_fee_bps,
-    referenceAmount: decoded.reference_amount,
-    baseFeeMode: decoded.base_fee_mode,
-  };
+export function decodeFeeRateLimiterParams(
+  data: ReadonlyUint8Array,
+): BorshFeeRateLimiter {
+  return getBorshFeeRateLimiterDecoder().decode(data);
 }
 
 /**
@@ -149,10 +104,9 @@ export function decodeFeeRateLimiterParams(data: Buffer): BorshFeeRateLimiter {
  * In pod layout, `cliff_fee_numerator` is a u64, so the mode byte is at offset 8.
  */
 export function getBaseFeeModeFromPodAlignedData(
-  data: Buffer | number[],
+  data: ReadonlyUint8Array,
 ): BaseFeeMode {
-  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  return buf.readUInt8(8) as BaseFeeMode;
+  return data[8] as BaseFeeMode;
 }
 
 /**
@@ -160,23 +114,13 @@ export function getBaseFeeModeFromPodAlignedData(
  * Borsh layouts store the mode as the last byte.
  */
 export function getBaseFeeModeFromBorshData(
-  data: Buffer | number[],
+  data: ReadonlyUint8Array,
 ): BaseFeeMode {
-  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  return buf.readUInt8(buf.length - 1) as BaseFeeMode;
+  return data[data.length - 1] as BaseFeeMode;
 }
 
 export function decodePodAlignedFeeRateLimiter(
-  data: Buffer,
+  data: ReadonlyUint8Array,
 ): PodAlignedFeeRateLimiter {
-  const decoded = cpAmmCoder.types.decode("PodAlignedFeeRateLimiter", data);
-  return {
-    cliffFeeNumerator: decoded.cliff_fee_numerator,
-    feeIncrementBps: decoded.fee_increment_bps,
-    maxLimiterDuration: decoded.max_limiter_duration,
-    maxFeeBps: decoded.max_fee_bps,
-    referenceAmount: decoded.reference_amount,
-    baseFeeMode: decoded.base_fee_mode,
-    padding: decoded.padding,
-  };
+  return getPodAlignedFeeRateLimiterDecoder().decode(data);
 }

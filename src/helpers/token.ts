@@ -1,76 +1,109 @@
-import { bs58 } from "@coral-xyz/anchor/dist/cjs/utils/bytes";
 import {
-  AccountLayout,
-  createAssociatedTokenAccountIdempotentInstruction,
-  createCloseAccountInstruction,
-  getAssociatedTokenAddressSync,
-  getMint,
-  NATIVE_MINT,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
+  AccountRole,
+  assertAccountExists,
+  fetchEncodedAccount,
+  getBase58Decoder,
+  getBase64Encoder,
+  isSome,
+  type Address,
+  type Base58EncodedBytes,
+  type Base64EncodedBytes,
+  type Instruction,
+  type TransactionSigner,
+} from "@solana/kit";
+import { getTransferSolInstruction } from "@solana-program/system";
 import {
-  Connection,
-  GetProgramAccountsFilter,
-  PublicKey,
-  SystemProgram,
-  TransactionInstruction,
-} from "@solana/web3.js";
+  findAssociatedTokenPda,
+  getCloseAccountInstruction,
+  getCreateAssociatedTokenIdempotentInstruction,
+  getMintDecoder,
+  getMintSize,
+  getSyncNativeInstructionDataEncoder,
+  getTokenDecoder,
+  getTokenSize,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import { NATIVE_MINT } from "../constants";
+import type { CpAmmRpc } from "../types";
+
+type PositionNftAccount = {
+  positionNft: Address;
+  positionNftAccount: Address;
+};
+
+const base58Decoder = getBase58Decoder();
+const base64Encoder = getBase64Encoder();
+const tokenDecoder = getTokenDecoder();
+
+// Decodes the base layout only. The decoder throws on a Token 2022 extension
+// type it does not know, and the wallet's other token accounts can hold any.
+function decodeTokenAccount(data: Base64EncodedBytes) {
+  return tokenDecoder.decode(
+    base64Encoder.encode(data).subarray(0, getTokenSize()),
+  );
+}
+
+// A token account's `amount` of 1 as a u64, and a `delegateOption` of Some as a u32.
+const AMOUNT_ONE = base58Decoder.decode(
+  Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0),
+) as Base58EncodedBytes;
+const DELEGATE_SOME = base58Decoder.decode(
+  Uint8Array.of(1, 0, 0, 0),
+) as Base58EncodedBytes;
 
 /**
  * Gets the token program
  * @param flag - The flag
  * @returns The token program
  */
-export function getTokenProgram(flag: number): PublicKey {
-  return flag == 0 ? TOKEN_PROGRAM_ID : TOKEN_2022_PROGRAM_ID;
+export function getTokenProgram(flag: number): Address {
+  return flag == 0 ? TOKEN_PROGRAM_ADDRESS : TOKEN_2022_PROGRAM_ADDRESS;
 }
 
 /**
  * Gets the token decimals
- * @param connection - The connection
+ * @param rpc - The RPC
  * @param mint - The mint
  * @returns The token decimals
  */
 export const getTokenDecimals = async (
-  connection: Connection,
-  mint: PublicKey,
-  tokenProgram: PublicKey,
+  rpc: CpAmmRpc,
+  mint: Address,
 ): Promise<number> => {
-  return (await getMint(connection, mint, "confirmed", tokenProgram)).decimals;
+  const account = await fetchEncodedAccount(rpc, mint);
+  assertAccountExists(account);
+  return getMintDecoder().decode(account.data.subarray(0, getMintSize()))
+    .decimals;
 };
 
 /**
  * Gets the or creates the ATA instruction
- * @param connection - The connection
  * @param tokenMint - The token mint
  * @param owner - The owner
  * @param payer - The payer
- * @param allowOwnerOffCurve - The allow owner off curve
  * @param tokenProgram - The token program
  * @returns The ATA instruction
  */
 export const getOrCreateATAInstruction = async (
-  tokenMint: PublicKey,
-  owner: PublicKey,
-  payer: PublicKey = owner,
-  allowOwnerOffCurve = true,
-  tokenProgram: PublicKey,
-): Promise<{ ataPubkey: PublicKey; ix?: TransactionInstruction }> => {
-  const ataPubkey = getAssociatedTokenAddressSync(
-    tokenMint,
+  tokenMint: Address,
+  owner: Address,
+  payer: TransactionSigner,
+  tokenProgram: Address,
+): Promise<{ ataPubkey: Address; ix: Instruction }> => {
+  const [ataPubkey] = await findAssociatedTokenPda({
+    mint: tokenMint,
     owner,
-    allowOwnerOffCurve,
     tokenProgram,
-  );
+  });
 
-  const ix = createAssociatedTokenAccountIdempotentInstruction(
+  const ix = getCreateAssociatedTokenIdempotentInstruction({
     payer,
-    ataPubkey,
+    ata: ataPubkey,
     owner,
-    tokenMint,
+    mint: tokenMint,
     tokenProgram,
-  );
+  });
 
   return { ataPubkey, ix };
 };
@@ -83,27 +116,19 @@ export const getOrCreateATAInstruction = async (
  * @returns The wrap SOL instruction
  */
 export const wrapSOLInstruction = (
-  from: PublicKey,
-  to: PublicKey,
+  from: TransactionSigner,
+  to: Address,
   amount: bigint,
-): TransactionInstruction[] => {
+): Instruction[] => {
   return [
-    SystemProgram.transfer({
-      fromPubkey: from,
-      toPubkey: to,
-      lamports: amount,
-    }),
-    new TransactionInstruction({
-      keys: [
-        {
-          pubkey: to,
-          isSigner: false,
-          isWritable: true,
-        },
-      ],
-      data: Buffer.from(new Uint8Array([17])),
-      programId: TOKEN_PROGRAM_ID,
-    }),
+    getTransferSolInstruction({ source: from, destination: to, amount }),
+    // The client's SyncNative builder adds the rent sysvar, which the SPL
+    // Token program does not read.
+    {
+      programAddress: TOKEN_PROGRAM_ADDRESS,
+      accounts: [{ address: to, role: AccountRole.WRITABLE }],
+      data: getSyncNativeInstructionDataEncoder().encode({}),
+    },
   ];
 };
 
@@ -111,110 +136,75 @@ export const wrapSOLInstruction = (
  * Gets the unwrap SOL instruction
  * @param owner - The owner
  * @param receiver - The receiver
- * @param allowOwnerOffCurve - The allow owner off curve
  * @returns The unwrap SOL instruction
  */
 export const unwrapSOLInstruction = async (
-  owner: PublicKey,
-  receiver: PublicKey = owner,
-  allowOwnerOffCurve = true,
-) => {
-  const wSolATAAccount = getAssociatedTokenAddressSync(
-    NATIVE_MINT,
-    owner,
-    allowOwnerOffCurve,
+  owner: TransactionSigner,
+  receiver: Address = owner.address,
+): Promise<Instruction> => {
+  const [wSolATAAccount] = await findAssociatedTokenPda({
+    mint: NATIVE_MINT,
+    owner: owner.address,
+    tokenProgram: TOKEN_PROGRAM_ADDRESS,
+  });
+  return getCloseAccountInstruction(
+    { account: wSolATAAccount, destination: receiver, owner },
+    { programAddress: TOKEN_PROGRAM_ADDRESS },
   );
-  if (wSolATAAccount) {
-    const closedWrappedSolInstruction = createCloseAccountInstruction(
-      wSolATAAccount,
-      receiver,
-      owner,
-      [],
-      TOKEN_PROGRAM_ID,
-    );
-    return closedWrappedSolInstruction;
-  }
-  return null;
 };
 
 /**
  * Gets all the user position NFT accounts
- * @param connection - The connection
+ * @param rpc - The RPC
  * @param user - The user
  * @returns The user position NFT accounts
  */
 export async function getAllUserPositionNftAccount(
-  connection: Connection,
-  user: PublicKey,
-): Promise<
-  Array<{
-    positionNft: PublicKey;
-    positionNftAccount: PublicKey;
-  }>
-> {
-  const filters: GetProgramAccountsFilter[] = [
-    {
-      memcmp: {
-        offset: 32,
-        bytes: user.toBase58(),
-      },
-    },
-    {
-      memcmp: {
-        offset: 64,
-        bytes: bs58.encode(Buffer.from([1, 0, 0, 0, 0, 0, 0, 0])), // 1
-      },
-    },
-  ];
+  rpc: CpAmmRpc,
+  user: Address,
+): Promise<PositionNftAccount[]> {
+  const tokenAccountsRaw = await rpc
+    .getProgramAccounts(TOKEN_2022_PROGRAM_ADDRESS, {
+      encoding: "base64",
+      filters: [
+        {
+          memcmp: { offset: 32n, bytes: user, encoding: "base58" },
+        },
+        {
+          memcmp: { offset: 64n, bytes: AMOUNT_ONE, encoding: "base58" },
+        },
+      ],
+    })
+    .send();
 
-  const tokenAccountsRaw = await connection.getProgramAccounts(
-    TOKEN_2022_PROGRAM_ID,
-    {
-      filters,
-    },
-  );
-
-  const userPositionNftAccount: Array<{
-    positionNft: PublicKey;
-    positionNftAccount: PublicKey;
-  }> = [];
-  for (const { account, pubkey } of tokenAccountsRaw) {
-    const tokenAccountData = AccountLayout.decode(account.data);
-    userPositionNftAccount.push({
-      positionNft: tokenAccountData.mint,
-      positionNftAccount: pubkey,
-    });
-  }
-
-  return userPositionNftAccount;
+  return tokenAccountsRaw.map(({ account, pubkey }) => ({
+    positionNft: decodeTokenAccount(account.data[0]).mint,
+    positionNftAccount: pubkey,
+  }));
 }
 
 /**
  * Gets all the position NFT accounts by owner
- * @param connection - The connection
+ * @param rpc - The RPC
  * @param user - The user
  * @returns The position NFT accounts by owner
  */
 export async function getAllPositionNftAccountByOwner(
-  connection: Connection,
-  user: PublicKey,
-): Promise<
-  Array<{
-    positionNft: PublicKey;
-    positionNftAccount: PublicKey;
-  }>
-> {
-  const tokenAccounts = await connection.getTokenAccountsByOwner(user, {
-    programId: TOKEN_2022_PROGRAM_ID,
-  });
+  rpc: CpAmmRpc,
+  user: Address,
+): Promise<PositionNftAccount[]> {
+  const tokenAccounts = await rpc
+    .getTokenAccountsByOwner(
+      user,
+      { programId: TOKEN_2022_PROGRAM_ADDRESS },
+      { encoding: "base64" },
+    )
+    .send();
 
-  const userPositionNftAccount: Array<{
-    positionNft: PublicKey;
-    positionNftAccount: PublicKey;
-  }> = [];
+  const userPositionNftAccount: PositionNftAccount[] = [];
   for (const { account, pubkey } of tokenAccounts.value) {
-    const tokenAccountData = AccountLayout.decode(account.data);
-    if (tokenAccountData.amount.toString() === "1") {
+    const tokenAccountData = decodeTokenAccount(account.data[0]);
+    if (tokenAccountData.amount === 1n) {
       userPositionNftAccount.push({
         positionNft: tokenAccountData.mint,
         positionNftAccount: pubkey,
@@ -227,57 +217,38 @@ export async function getAllPositionNftAccountByOwner(
 
 /**
  * Gets all the position NFT accounts by delegate
- * @param connection - The connection
+ * @param rpc - The RPC
  * @param delegate - The delegate
  * @returns The position NFT accounts by delegate
  */
 export async function getAllPositionNftAccountByDelegate(
-  connection: Connection,
-  delegate: PublicKey,
-): Promise<
-  Array<{
-    positionNft: PublicKey;
-    positionNftAccount: PublicKey;
-  }>
-> {
-  const filters: GetProgramAccountsFilter[] = [
-    {
-      memcmp: {
-        offset: 76,
-        bytes: delegate.toBase58(),
-      },
-    },
-    {
-      memcmp: {
-        offset: 72,
-        bytes: bs58.encode(Buffer.from([1, 0, 0, 0])),
-      },
-    },
-    {
-      memcmp: {
-        offset: 64,
-        bytes: bs58.encode(Buffer.from([1, 0, 0, 0, 0, 0, 0, 0])), // 1
-      },
-    },
-  ];
+  rpc: CpAmmRpc,
+  delegate: Address,
+): Promise<PositionNftAccount[]> {
+  const tokenAccountsRaw = await rpc
+    .getProgramAccounts(TOKEN_2022_PROGRAM_ADDRESS, {
+      encoding: "base64",
+      filters: [
+        {
+          memcmp: { offset: 76n, bytes: delegate, encoding: "base58" },
+        },
+        {
+          memcmp: { offset: 72n, bytes: DELEGATE_SOME, encoding: "base58" },
+        },
+        {
+          memcmp: { offset: 64n, bytes: AMOUNT_ONE, encoding: "base58" },
+        },
+      ],
+    })
+    .send();
 
-  const tokenAccountsRaw = await connection.getProgramAccounts(
-    TOKEN_2022_PROGRAM_ID,
-    {
-      filters,
-    },
-  );
-
-  const delegatedPositionNftAccount: Array<{
-    positionNft: PublicKey;
-    positionNftAccount: PublicKey;
-  }> = [];
+  const delegatedPositionNftAccount: PositionNftAccount[] = [];
   for (const { account, pubkey } of tokenAccountsRaw) {
-    const tokenAccountData = AccountLayout.decode(account.data);
+    const tokenAccountData = decodeTokenAccount(account.data[0]);
     if (
-      tokenAccountData.delegateOption === 1 &&
-      new PublicKey(tokenAccountData.delegate).equals(delegate) &&
-      tokenAccountData.amount.toString() === "1"
+      isSome(tokenAccountData.delegate) &&
+      tokenAccountData.delegate.value === delegate &&
+      tokenAccountData.amount === 1n
     ) {
       delegatedPositionNftAccount.push({
         positionNft: tokenAccountData.mint,

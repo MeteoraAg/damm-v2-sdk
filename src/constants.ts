@@ -1,11 +1,10 @@
-import { PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
+import { address } from "@solana/kit";
 
-export const CP_AMM_PROGRAM_ID = new PublicKey(
-  "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+export const NATIVE_MINT = address(
+  "So11111111111111111111111111111111111111112",
 );
 
-export const ACCESS_REGISTRY_PROGRAM_ID = new PublicKey(
+export const ACCESS_REGISTRY_PROGRAM_ADDRESS = address(
   "regUFehW9oycnaV2auYyfqyYjKG1W1uLNT7rtUeemQr",
 );
 
@@ -15,9 +14,9 @@ export const SCALE_OFFSET = 64;
 export const BASIS_POINT_MAX = 10_000;
 export const FEE_DENOMINATOR = 1_000_000_000;
 
-export const ONE_Q64 = new BN(1).shln(SCALE_OFFSET);
-export const MAX_EXPONENTIAL = new BN(0x80000);
-export const MAX = new BN(2).pow(new BN(128)).sub(new BN(1));
+export const ONE_Q64 = 1n << BigInt(SCALE_OFFSET);
+export const MAX_EXPONENTIAL = 0x80000n;
+export const MAX = (1n << 128n) - 1n;
 
 export const MIN_FEE_BPS = 1; // 0.01%
 export const MIN_FEE_NUMERATOR = 100_000; // 0.01%
@@ -28,25 +27,23 @@ export const MAX_FEE_NUMERATOR_V0 = 500_000_000; // 50%
 export const MAX_FEE_BPS_V1 = 9900; // 99%
 export const MAX_FEE_NUMERATOR_V1 = 990_000_000; // 99%
 
-export const MIN_SQRT_PRICE = new BN("4295048016");
-export const MAX_SQRT_PRICE = new BN("79226673521066979257578248091");
-export const MIN_CU_BUFFER = 50_000;
-export const MAX_CU_BUFFER = 200_000;
+export const MIN_SQRT_PRICE = 4295048016n;
+export const MAX_SQRT_PRICE = 79226673521066979257578248091n;
 
-export const DYNAMIC_FEE_SCALING_FACTOR = new BN(100_000_000_000);
-export const DYNAMIC_FEE_ROUNDING_OFFSET = new BN(99_999_999_999);
+export const DYNAMIC_FEE_SCALING_FACTOR = 100_000_000_000n;
+export const DYNAMIC_FEE_ROUNDING_OFFSET = 99_999_999_999n;
 export const DYNAMIC_FEE_FILTER_PERIOD_DEFAULT = 10;
 export const DYNAMIC_FEE_DECAY_PERIOD_DEFAULT = 120;
 export const DYNAMIC_FEE_REDUCTION_FACTOR_DEFAULT = 5000; // 50%
 export const BIN_STEP_BPS_DEFAULT = 1;
 //  bin_step << 64 / BASIS_POINT_MAX
-export const BIN_STEP_BPS_U128_DEFAULT = new BN("1844674407370955");
+export const BIN_STEP_BPS_U128_DEFAULT = 1844674407370955n;
 export const MAX_PRICE_CHANGE_BPS_DEFAULT = 1500; // 15%
 
-export const U128_MAX = new BN("340282366920938463463374607431768211455");
-export const U64_MAX = new BN("18446744073709551615");
-export const U64_MODULUS = new BN(1).shln(64);
-export const U256_MODULUS = new BN(1).shln(256);
+export const U128_MAX = 340282366920938463463374607431768211455n;
+export const U64_MAX = 18446744073709551615n;
+export const U64_MODULUS = 1n << 64n;
+export const U256_MODULUS = 1n << 256n;
 export const U24_MAX = 16_777_215;
 export const U16_MAX = 65535;
 
@@ -54,7 +51,7 @@ export const SPLIT_POSITION_DENOMINATOR = 1_000_000_000;
 
 export const CURRENT_POOL_VERSION = 1;
 
-export const DEAD_LIQUIDITY = new BN(100).shln(SCALE_OFFSET); // 100 << 64, matches on-chain DEAD_LIQUIDITY for compounding pools
+export const DEAD_LIQUIDITY = 100n << BigInt(SCALE_OFFSET); // 100 << 64, matches on-chain DEAD_LIQUIDITY for compounding pools
 
 export const NUM_REWARDS = 2;
 export const MIN_REWARD_DURATION = 86_400; // 1 day in seconds

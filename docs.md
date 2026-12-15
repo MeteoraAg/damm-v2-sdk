@@ -328,11 +328,18 @@ if (
   Kit `Option` or `null` in the generated builders.
 - The generated `fetch` and `decode` functions do not check the account's
   owner or its discriminator.
+- `fetchAll<Name>` and `fetchAllMaybe<Name>` send one `getMultipleAccounts`
+  request, which takes at most 100 addresses. `getMultipleConfigs`,
+  `getMultiplePools` and `getMultiplePositions` of `CpAmm` read any number of
+  addresses in batches.
 - The `identify` and `parse` functions do not check an instruction's
   `programAddress`; check it before parsing. An optional account that was left
   out holds the program address, and a parser returns `undefined` for it only
   when that is `CP_AMM_PROGRAM_ADDRESS`. For another deployment, compare the
   account's address with `instruction.programAddress`.
+- A `parse<Name>Instruction` function does not check the instruction's
+  discriminator. Identify the instruction first, as in the example, or call
+  `parseCpAmmInstruction`, which does both.
 - An `emit_cpi!` event is the data of an inner instruction: 8 bytes of Anchor's
   event tag, then the event's discriminator and fields. Decode it with
   `get<Name>EventDecoder().decode(data, 8)`.

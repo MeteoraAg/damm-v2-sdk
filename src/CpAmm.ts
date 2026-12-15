@@ -202,7 +202,8 @@ function decodeAccount<T>(
   discriminator: ReadonlyUint8Array,
   decoder: Decoder<T>,
 ): T | null {
-  if (!account.exists) {
+  // An address that holds lamports and no data has no account yet.
+  if (!account.exists || account.data.length === 0) {
     return null;
   }
   if (!containsBytes(account.data, discriminator, 0)) {

@@ -1,12 +1,14 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
 import {
-  ExtensionType,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
-import { expect, beforeEach, describe, it } from "vitest";
-
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import {
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   BaseFeeMode,
   CollectFeeMode,
@@ -23,14 +25,16 @@ import {
   SplitPosition2Params,
 } from "../src";
 import {
-  DECIMALS,
-  LiteSVM,
   createAndFundWallet,
-  createSvmConnection,
-  executeTransaction,
+  createSvmRpc,
+  DECIMALS,
+  FEE_BASIS_POINT,
   getPosition,
   initializeSVM,
+  MAX_FEE,
+  sendTransaction,
   setupTestContext,
+  type Token2022MintExtension,
 } from "./helpers";
 
 const poolModes = [
@@ -51,24 +55,24 @@ describe("Split Position 2", () => {
     "Split position 2 with SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let poolCreator: Keypair;
-      let user: Keypair;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let poolCreator: KeyPairSigner;
+      let user: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
 
-      beforeEach(() => {
+      beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const prepareContext = setupTestContext(svm, root, false);
+        const root = await createAndFundWallet(svm);
+        const prepareContext = await setupTestContext(svm, root, false);
 
         poolCreator = prepareContext.poolCreator;
         user = prepareContext.user;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        ammInstance = new CpAmm(createSvmConnection(svm));
+        ammInstance = new CpAmm(createSvmRpc(svm));
       });
 
       it("Should successfully split position 2 between poolCreator and user", async () => {
@@ -90,9 +94,9 @@ describe("Split Position 2", () => {
         };
 
         // 1. Create pool with first position (owned by poolCreator)
-        const firstPositionNft = Keypair.generate();
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const firstPositionNft = await generateKeyPairSigner();
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -103,13 +107,13 @@ describe("Split Position 2", () => {
           });
 
         const createPoolParams: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: poolCreator.publicKey,
-          positionNft: firstPositionNft.publicKey,
+          payer,
+          creator: poolCreator.address,
+          positionNft: firstPositionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -119,83 +123,69 @@ describe("Split Position 2", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
         const {
-          tx: createPoolTransaction,
+          instructions: createPoolInstructions,
           pool,
           position: firstPosition,
         } = await ammInstance.createCustomPool(createPoolParams);
 
-        executeTransaction(svm, createPoolTransaction, [
-          payer,
-          firstPositionNft,
-        ]);
+        await sendTransaction(svm, createPoolInstructions, payer);
 
         // 2. Create second position (owned by user)
-        const secondPositionNft = Keypair.generate();
+        const secondPositionNft = await generateKeyPairSigner();
         const createSecondPositionParams: CreatePositionParams = {
-          owner: user.publicKey,
-          payer: user.publicKey,
+          owner: user.address,
+          payer: user,
           pool,
-          positionNft: secondPositionNft.publicKey,
+          positionNft: secondPositionNft,
         };
         const createSecondPositionTx = await ammInstance.createPosition(
           createSecondPositionParams,
         );
-        executeTransaction(svm, createSecondPositionTx, [
-          user,
-          secondPositionNft,
-        ]);
+        await sendTransaction(svm, createSecondPositionTx.instructions, user);
 
-        const secondPosition = derivePositionAddress(
-          secondPositionNft.publicKey,
+        const secondPosition = await derivePositionAddress(
+          secondPositionNft.address,
         );
 
         // 3. Execute split position
         const splitPositionParams: SplitPosition2Params = {
-          firstPositionOwner: poolCreator.publicKey,
-          secondPositionOwner: user.publicKey,
+          firstPositionOwner: poolCreator,
+          secondPositionOwner: user,
           pool,
           firstPosition,
-          firstPositionNftAccount: derivePositionNftAccount(
-            firstPositionNft.publicKey,
+          firstPositionNftAccount: await derivePositionNftAccount(
+            firstPositionNft.address,
           ),
           secondPosition,
-          secondPositionNftAccount: derivePositionNftAccount(
-            secondPositionNft.publicKey,
+          secondPositionNftAccount: await derivePositionNftAccount(
+            secondPositionNft.address,
           ),
           numerator: SPLIT_POSITION_DENOMINATOR / 2,
         };
 
         const splitPositionTx =
           await ammInstance.splitPosition2(splitPositionParams);
-        executeTransaction(svm, splitPositionTx, [poolCreator, user]);
+        await sendTransaction(svm, splitPositionTx.instructions, poolCreator);
 
-        const afterFirstPositionState = getPosition(
-          svm,
-          ammInstance._program,
-          firstPosition,
-        );
-        const afterSecondPositionState = getPosition(
-          svm,
-          ammInstance._program,
-          secondPosition,
-        );
+        const afterFirstPositionState = getPosition(svm, firstPosition);
+        const afterSecondPositionState = getPosition(svm, secondPosition);
 
-        expect(afterFirstPositionState.unlockedLiquidity.toString()).toBe(
-          afterSecondPositionState.unlockedLiquidity.toString(),
+        expect(afterFirstPositionState.unlockedLiquidity).toBe(
+          afterSecondPositionState.unlockedLiquidity,
         );
-        expect(
-          afterFirstPositionState.permanentLockedLiquidity.toString(),
-        ).toBe(afterSecondPositionState.permanentLockedLiquidity.toString());
-        expect(afterFirstPositionState.feeAPending.toString()).toBe(
-          afterSecondPositionState.feeAPending.toString(),
+        expect(afterFirstPositionState.permanentLockedLiquidity).toBe(
+          afterSecondPositionState.permanentLockedLiquidity,
         );
-        expect(afterFirstPositionState.feeBPending.toString()).toBe(
-          afterSecondPositionState.feeBPending.toString(),
+        expect(afterFirstPositionState.feeAPending).toBe(
+          afterSecondPositionState.feeAPending,
+        );
+        expect(afterFirstPositionState.feeBPending).toBe(
+          afterSecondPositionState.feeBPending,
         );
       });
     },
@@ -205,18 +195,29 @@ describe("Split Position 2", () => {
     "Split position 2 with Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let poolCreator: Keypair;
-      let user: Keypair;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let poolCreator: KeyPairSigner;
+      let user: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
 
-      beforeEach(() => {
+      beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = setupTestContext(svm, root, true, extensions);
+        const root = await createAndFundWallet(svm);
+        const extensions: Token2022MintExtension[] = [
+          {
+            type: "TransferFeeConfig",
+            transferFeeBasisPoints: FEE_BASIS_POINT,
+            maximumFee: MAX_FEE,
+          },
+        ];
+        const prepareContext = await setupTestContext(
+          svm,
+          root,
+          true,
+          extensions,
+        );
 
         poolCreator = prepareContext.poolCreator;
         user = prepareContext.user;
@@ -224,7 +225,7 @@ describe("Split Position 2", () => {
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        ammInstance = new CpAmm(createSvmConnection(svm));
+        ammInstance = new CpAmm(createSvmRpc(svm));
       });
 
       it("Should successfully split position 2 between poolCreator and user with Token 2022", async () => {
@@ -246,9 +247,9 @@ describe("Split Position 2", () => {
         };
 
         // 1. Create pool with first position (owned by poolCreator)
-        const firstPositionNft = Keypair.generate();
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const firstPositionNft = await generateKeyPairSigner();
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -259,13 +260,13 @@ describe("Split Position 2", () => {
           });
 
         const createPoolParams: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: poolCreator.publicKey,
-          positionNft: firstPositionNft.publicKey,
+          payer,
+          creator: poolCreator.address,
+          positionNft: firstPositionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -275,83 +276,69 @@ describe("Split Position 2", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_2022_PROGRAM_ID,
-          tokenBProgram: TOKEN_2022_PROGRAM_ID,
+          tokenAProgram: TOKEN_2022_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_2022_PROGRAM_ADDRESS,
         };
 
         const {
-          tx: createPoolTransaction,
+          instructions: createPoolInstructions,
           pool,
           position: firstPosition,
         } = await ammInstance.createCustomPool(createPoolParams);
 
-        executeTransaction(svm, createPoolTransaction, [
-          payer,
-          firstPositionNft,
-        ]);
+        await sendTransaction(svm, createPoolInstructions, payer);
 
         // 2. Create second position (owned by user)
-        const secondPositionNft = Keypair.generate();
+        const secondPositionNft = await generateKeyPairSigner();
         const createSecondPositionParams: CreatePositionParams = {
-          owner: user.publicKey,
-          payer: user.publicKey,
+          owner: user.address,
+          payer: user,
           pool,
-          positionNft: secondPositionNft.publicKey,
+          positionNft: secondPositionNft,
         };
         const createSecondPositionTx = await ammInstance.createPosition(
           createSecondPositionParams,
         );
-        executeTransaction(svm, createSecondPositionTx, [
-          user,
-          secondPositionNft,
-        ]);
+        await sendTransaction(svm, createSecondPositionTx.instructions, user);
 
-        const secondPosition = derivePositionAddress(
-          secondPositionNft.publicKey,
+        const secondPosition = await derivePositionAddress(
+          secondPositionNft.address,
         );
 
         // 3. Execute split position
         const splitPositionParams: SplitPosition2Params = {
-          firstPositionOwner: poolCreator.publicKey,
-          secondPositionOwner: user.publicKey,
+          firstPositionOwner: poolCreator,
+          secondPositionOwner: user,
           pool,
           firstPosition,
-          firstPositionNftAccount: derivePositionNftAccount(
-            firstPositionNft.publicKey,
+          firstPositionNftAccount: await derivePositionNftAccount(
+            firstPositionNft.address,
           ),
           secondPosition,
-          secondPositionNftAccount: derivePositionNftAccount(
-            secondPositionNft.publicKey,
+          secondPositionNftAccount: await derivePositionNftAccount(
+            secondPositionNft.address,
           ),
           numerator: SPLIT_POSITION_DENOMINATOR / 2,
         };
 
         const splitPositionTx =
           await ammInstance.splitPosition2(splitPositionParams);
-        executeTransaction(svm, splitPositionTx, [poolCreator, user]);
+        await sendTransaction(svm, splitPositionTx.instructions, poolCreator);
 
-        const afterFirstPositionState = getPosition(
-          svm,
-          ammInstance._program,
-          firstPosition,
-        );
-        const afterSecondPositionState = getPosition(
-          svm,
-          ammInstance._program,
-          secondPosition,
-        );
+        const afterFirstPositionState = getPosition(svm, firstPosition);
+        const afterSecondPositionState = getPosition(svm, secondPosition);
 
-        expect(afterFirstPositionState.unlockedLiquidity.toString()).toBe(
-          afterSecondPositionState.unlockedLiquidity.toString(),
+        expect(afterFirstPositionState.unlockedLiquidity).toBe(
+          afterSecondPositionState.unlockedLiquidity,
         );
-        expect(
-          afterFirstPositionState.permanentLockedLiquidity.toString(),
-        ).toBe(afterSecondPositionState.permanentLockedLiquidity.toString());
-        expect(afterFirstPositionState.feeAPending.toString()).toBe(
-          afterSecondPositionState.feeAPending.toString(),
+        expect(afterFirstPositionState.permanentLockedLiquidity).toBe(
+          afterSecondPositionState.permanentLockedLiquidity,
         );
-        expect(afterFirstPositionState.feeBPending.toString()).toBe(
-          afterSecondPositionState.feeBPending.toString(),
+        expect(afterFirstPositionState.feeAPending).toBe(
+          afterSecondPositionState.feeAPending,
+        );
+        expect(afterFirstPositionState.feeBPending).toBe(
+          afterSecondPositionState.feeBPending,
         );
       });
     },

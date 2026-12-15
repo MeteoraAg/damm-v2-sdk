@@ -1,26 +1,21 @@
-import BN from "bn.js";
 import { describe, expect, it } from "vitest";
+import { DeprecatedBaseFeeModeError } from "../src/errors";
 import {
-  ActivationType,
-  BaseFeeMode,
-  CollectFeeMode,
-  DeprecatedBaseFeeModeError,
   bpsToFeeNumerator,
   encodeFeeRateLimiterParams,
-  getBaseFeeHandlerFromBorshData,
   getBaseFeeParams,
   validatePoolFees,
-} from "../src";
+} from "../src/helpers";
+import { getBaseFeeHandlerFromBorshData } from "../src/math";
+import { ActivationType, BaseFeeMode, CollectFeeMode } from "../src/types";
 
 const rateLimiterBaseFee = () => ({
-  data: Array.from(
-    encodeFeeRateLimiterParams(
-      bpsToFeeNumerator(100),
-      10,
-      10,
-      5000,
-      new BN(1_000_000_000),
-    ),
+  data: encodeFeeRateLimiterParams(
+    bpsToFeeNumerator(100),
+    10,
+    10,
+    5000,
+    1_000_000_000n,
   ),
 });
 
@@ -86,20 +81,13 @@ describe("Deprecated BaseFeeMode.RateLimiter", () => {
     const baseFee = rateLimiterBaseFee();
     const handler = getBaseFeeHandlerFromBorshData(baseFee.data);
     const cliffFeeNumerator = bpsToFeeNumerator(100);
-    const currentPoint = new BN(1);
-    const activationPoint = new BN(0);
+    const currentPoint = 1n;
+    const activationPoint = 0n;
 
     expect(
-      handler
-        .getCurrentBaseFeeNumerator(
-          currentPoint,
-          activationPoint,
-          new BN(0),
-          new BN(0),
-        )
-        .eq(cliffFeeNumerator),
-    ).toBe(true);
-    expect(handler.getMaxFeeNumerator().eq(cliffFeeNumerator)).toBe(true);
-    expect(handler.validateBaseFeeIsStatic(new BN(1), new BN(0))).toBe(true);
+      handler.getCurrentBaseFeeNumerator(currentPoint, activationPoint, 0n, 0n),
+    ).toBe(cliffFeeNumerator);
+    expect(handler.getMaxFeeNumerator()).toBe(cliffFeeNumerator);
+    expect(handler.validateBaseFeeIsStatic(1n, 0n)).toBe(true);
   });
 });

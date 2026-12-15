@@ -1,46 +1,54 @@
+import type { ReadonlyUint8Array } from "@solana/kit";
 import { describe, expect, it } from "vitest";
-import BN from "bn.js";
 import {
-  ActivationType,
-  BaseFeeMode,
-  calculatePositionFeeOrReward,
-  CollectFeeMode,
   DEAD_LIQUIDITY,
+  LIQUIDITY_SCALE,
+  TOTAL_REWARD_SCALE,
+  U128_MAX,
+  U256_MODULUS,
+  U64_MAX,
+  U64_MODULUS,
+} from "../src/constants";
+import {
+  InvalidCompoundingFeeBpsError,
+  InvalidRewardIndexError,
+  MathOverflowError,
+} from "../src/errors";
+import type { RewardInfo } from "../src/generated";
+import {
+  calculatePositionFeeOrReward,
   getAvailableVestingLiquidity,
   getBaseFeeParams,
   getDeadLiquidityReward,
   getRewardInfo,
   getUnClaimLpFee,
   getUserRewardPending,
-  InvalidCompoundingFeeBpsError,
-  InvalidRewardIndexError,
-  LIQUIDITY_SCALE,
-  MathOverflowError,
   mulShr256WrappingU64,
   pendingPositionReward,
   positionLiquidity,
   readU256Le,
   saturatingAddU64,
-  TOTAL_REWARD_SCALE,
-  U128_MAX,
-  U256_MODULUS,
-  U64_MAX,
-  U64_MODULUS,
   validatePoolFees,
   wrappingAddU256,
   wrappingSubU256,
   wrappingSubU64,
+} from "../src/helpers";
+import {
+  ActivationType,
+  BaseFeeMode,
+  CollectFeeMode,
   type PoolFeesParams,
   type PoolState,
   type PositionState,
-  type RewardInfo,
   type VestingState,
-} from "../src";
+} from "../src/types";
 
-const U256_MAX = U256_MODULUS.subn(1);
+const U256_MAX = U256_MODULUS - 1n;
 
-function leBytes(value: BN): number[] {
-  return Array.from(value.toArrayLike(Buffer, "le", 32));
+function leBytes(value: bigint): ReadonlyUint8Array {
+  return Uint8Array.from({ length: 32 }, (_, index) =>
+    Number((value >> BigInt(8 * index)) & 0xffn),
+  );
 }
 
 function staticFees(compoundingFeeBps: number): PoolFeesParams {
@@ -61,64 +69,63 @@ function staticFees(compoundingFeeBps: number): PoolFeesParams {
 }
 
 function feePosition(
-  liquidity: BN,
-  feeACheckpoint: BN,
-  feeAPending: BN = new BN(0),
+  liquidity: bigint,
+  feeACheckpoint: bigint,
+  feeAPending: bigint = 0n,
 ): PositionState {
   return {
     unlockedLiquidity: liquidity,
-    vestedLiquidity: new BN(0),
-    permanentLockedLiquidity: new BN(0),
+    vestedLiquidity: 0n,
+    permanentLockedLiquidity: 0n,
     feeAPerTokenCheckpoint: leBytes(feeACheckpoint),
-    feeBPerTokenCheckpoint: leBytes(new BN(0)),
+    feeBPerTokenCheckpoint: leBytes(0n),
     feeAPending,
-    feeBPending: new BN(0),
-    rewardInfos: [],
+    feeBPending: 0n,
+    rewardInfos: [] as PositionState["rewardInfos"],
   } as PositionState;
 }
 
-function feePool(feeAPerLiquidity: BN): PoolState {
+function feePool(feeAPerLiquidity: bigint): PoolState {
   return {
     feeAPerLiquidity: leBytes(feeAPerLiquidity),
-    feeBPerLiquidity: leBytes(new BN(0)),
+    feeBPerLiquidity: leBytes(0n),
   } as PoolState;
 }
 
 function pendingReward(params: {
-  poolLiquidity: BN;
-  positionLiquidity: BN;
-  stored: BN;
-  checkpoint: BN;
-  rewardRate: BN;
-  lastUpdateTime: BN;
-  currentTime: BN;
-  pending?: BN;
-  emptySeconds?: BN;
+  poolLiquidity: bigint;
+  positionLiquidity: bigint;
+  stored: bigint;
+  checkpoint: bigint;
+  rewardRate: bigint;
+  lastUpdateTime: bigint;
+  currentTime: bigint;
+  pending?: bigint;
+  emptySeconds?: bigint;
 }) {
   const poolState = {
     liquidity: params.poolLiquidity,
     rewardInfos: [
       {
         initialized: 1,
-        rewardDurationEnd: params.currentTime.addn(10_000),
+        rewardDurationEnd: params.currentTime + 10_000n,
         lastUpdateTime: params.lastUpdateTime,
         rewardRate: params.rewardRate,
         rewardPerTokenStored: leBytes(params.stored),
-        cumulativeSecondsWithEmptyLiquidityReward:
-          params.emptySeconds ?? new BN(0),
-        deadLiquidityRewardCheckpoint: new BN(0),
+        cumulativeSecondsWithEmptyLiquidityReward: params.emptySeconds ?? 0n,
+        deadLiquidityRewardCheckpoint: 0n,
       } as RewardInfo,
     ],
   } as PoolState;
 
   const positionState = {
     unlockedLiquidity: params.positionLiquidity,
-    vestedLiquidity: new BN(0),
-    permanentLockedLiquidity: new BN(0),
+    vestedLiquidity: 0n,
+    permanentLockedLiquidity: 0n,
     rewardInfos: [
       {
         rewardPerTokenCheckpoint: leBytes(params.checkpoint),
-        rewardPendings: params.pending ?? new BN(0),
+        rewardPendings: params.pending ?? 0n,
       },
     ],
   } as PositionState;
@@ -128,7 +135,7 @@ function pendingReward(params: {
     positionState,
     0,
     params.currentTime,
-    new BN(0),
+    0n,
   );
 }
 
@@ -176,8 +183,8 @@ describe("compounding fee validation", () => {
 
 describe("unclaimed fee", () => {
   it("credits one raw token per unit of liquidity", () => {
-    const onePerLiquidity = new BN(1).shln(LIQUIDITY_SCALE);
-    const position = feePosition(new BN(1_000_000), new BN(0));
+    const onePerLiquidity = 1n << BigInt(LIQUIDITY_SCALE);
+    const position = feePosition(1_000_000n, 0n);
     const fee = getUnClaimLpFee(feePool(onePerLiquidity), position);
     const expected = saturatingAddU64(
       position.feeAPending,
@@ -192,32 +199,26 @@ describe("unclaimed fee", () => {
     );
 
     expect(fee.feeTokenA.toString()).toBe("1000000");
-    expect(fee.feeTokenA.eq(expected)).toBe(true);
+    expect(fee.feeTokenA === expected).toBe(true);
   });
 
   it("rounds down a delta that is one short of a whole token", () => {
-    const justUnder = new BN(1).shln(LIQUIDITY_SCALE).subn(1);
-    const fee = getUnClaimLpFee(
-      feePool(justUnder),
-      feePosition(new BN(1), new BN(0)),
-    );
+    const justUnder = (1n << BigInt(LIQUIDITY_SCALE)) - 1n;
+    const fee = getUnClaimLpFee(feePool(justUnder), feePosition(1n, 0n));
 
     expect(fee.feeTokenA.toString()).toBe("0");
   });
 
   it("reads a fee delta across an accumulator wrap", () => {
-    const growth = new BN(1).shln(LIQUIDITY_SCALE);
-    const start = U256_MAX.sub(growth.shrn(1));
+    const growth = 1n << BigInt(LIQUIDITY_SCALE);
+    const start = U256_MAX - (growth >> 1n);
     const wrapped = wrappingAddU256(start, growth);
 
     const wrappedFee = getUnClaimLpFee(
       feePool(wrapped),
-      feePosition(new BN(1), start),
+      feePosition(1n, start),
     );
-    const unwrappedFee = getUnClaimLpFee(
-      feePool(growth),
-      feePosition(new BN(1), new BN(0)),
-    );
+    const unwrappedFee = getUnClaimLpFee(feePool(growth), feePosition(1n, 0n));
 
     expect(wrappedFee.feeTokenA.toString()).toBe("1");
     expect(wrappedFee.feeTokenA.toString()).toBe(
@@ -226,16 +227,16 @@ describe("unclaimed fee", () => {
   });
 
   it("clamps a fee above u64::MAX and saturates the pending balance", () => {
-    const onePerLiquidity = new BN(1).shln(LIQUIDITY_SCALE);
+    const onePerLiquidity = 1n << BigInt(LIQUIDITY_SCALE);
     const clamped = getUnClaimLpFee(
       feePool(onePerLiquidity),
-      feePosition(new BN(1).shln(64), new BN(0)),
+      feePosition(1n << 64n, 0n),
     );
     expect(clamped.feeTokenA.toString()).toBe(U64_MAX.toString());
 
     const saturated = getUnClaimLpFee(
       feePool(onePerLiquidity),
-      feePosition(new BN(1), new BN(0), U64_MAX),
+      feePosition(1n, 0n, U64_MAX),
     );
     expect(saturated.feeTokenA.toString()).toBe(U64_MAX.toString());
   });
@@ -243,85 +244,84 @@ describe("unclaimed fee", () => {
 
 describe("pending reward", () => {
   it("reads a reward delta across an accumulator wrap", () => {
-    const growth = new BN(1).shln(TOTAL_REWARD_SCALE);
-    const start = U256_MAX.sub(growth.shrn(1));
+    const growth = 1n << BigInt(TOTAL_REWARD_SCALE);
+    const start = U256_MAX - (growth >> 1n);
     const wrapped = wrappingAddU256(start, growth);
     const position = {
-      unlockedLiquidity: new BN(1),
-      vestedLiquidity: new BN(0),
-      permanentLockedLiquidity: new BN(0),
+      unlockedLiquidity: 1n,
+      vestedLiquidity: 0n,
+      permanentLockedLiquidity: 0n,
       rewardInfos: [
         {
           rewardPerTokenCheckpoint: leBytes(start),
-          rewardPendings: new BN(0),
+          rewardPendings: 0n,
         },
       ],
     } as PositionState;
 
     const fromStoredWrap = pendingReward({
-      poolLiquidity: new BN(1),
-      positionLiquidity: new BN(1),
+      poolLiquidity: 1n,
+      positionLiquidity: 1n,
       stored: wrapped,
       checkpoint: start,
-      rewardRate: new BN(0),
-      lastUpdateTime: new BN(0),
-      currentTime: new BN(0),
+      rewardRate: 0n,
+      lastUpdateTime: 0n,
+      currentTime: 0n,
     });
     const fromElapsedWrap = pendingReward({
-      poolLiquidity: new BN(1),
-      positionLiquidity: new BN(1),
+      poolLiquidity: 1n,
+      positionLiquidity: 1n,
       stored: start,
       checkpoint: start,
-      rewardRate: new BN(1).shln(64),
-      lastUpdateTime: new BN(0),
-      currentTime: new BN(1),
+      rewardRate: 1n << 64n,
+      lastUpdateTime: 0n,
+      currentTime: 1n,
     });
 
     expect(fromStoredWrap.userPendingReward.toString()).toBe("1");
     expect(
-      fromStoredWrap.userPendingReward.eq(
+      fromStoredWrap.userPendingReward ===
         pendingPositionReward(position, 0, wrapped),
-      ),
     ).toBe(true);
     expect(fromElapsedWrap.userPendingReward.toString()).toBe("1");
   });
 
   it("clamps a reward above u64::MAX and saturates the pending balance", () => {
     const clamped = pendingReward({
-      poolLiquidity: new BN(1),
-      positionLiquidity: new BN(1).shln(64),
-      stored: new BN(1).shln(TOTAL_REWARD_SCALE),
-      checkpoint: new BN(0),
-      rewardRate: new BN(0),
-      lastUpdateTime: new BN(0),
-      currentTime: new BN(0),
+      poolLiquidity: 1n,
+      positionLiquidity: 1n << 64n,
+      stored: 1n << BigInt(TOTAL_REWARD_SCALE),
+      checkpoint: 0n,
+      rewardRate: 0n,
+      lastUpdateTime: 0n,
+      currentTime: 0n,
     });
     expect(clamped.userPendingReward.toString()).toBe(U64_MAX.toString());
 
     const saturated = pendingReward({
-      poolLiquidity: new BN(1),
-      positionLiquidity: new BN(1),
-      stored: new BN(1).shln(TOTAL_REWARD_SCALE),
-      checkpoint: new BN(0),
-      rewardRate: new BN(0),
-      lastUpdateTime: new BN(0),
-      currentTime: new BN(0),
+      poolLiquidity: 1n,
+      positionLiquidity: 1n,
+      stored: 1n << BigInt(TOTAL_REWARD_SCALE),
+      checkpoint: 0n,
+      rewardRate: 0n,
+      lastUpdateTime: 0n,
+      currentTime: 0n,
       pending: U64_MAX,
     });
     expect(saturated.userPendingReward.toString()).toBe(U64_MAX.toString());
   });
 
   it("keeps the checkpoint delta when pool liquidity is zero", () => {
-    const stored = new BN(1).shln(TOTAL_REWARD_SCALE);
+    const stored = 1n << BigInt(TOTAL_REWARD_SCALE);
     const pending = pendingReward({
-      poolLiquidity: new BN(0),
-      positionLiquidity: new BN(1),
+      poolLiquidity: 0n,
+      positionLiquidity: 1n,
       stored,
-      checkpoint: new BN(0),
-      rewardRate: new BN(1).shln(64),
-      lastUpdateTime: new BN(0),
-      currentTime: new BN(10),
-      pending: new BN(5),
+      checkpoint: 0n,
+      rewardRate: 1n << 64n,
+      lastUpdateTime: 0n,
+      currentTime: 10n,
+      pending: 5n,
     });
 
     expect(pending.userPendingReward.toString()).toBe("6");
@@ -331,13 +331,13 @@ describe("pending reward", () => {
   it("throws when a reward step does not fit in a u128", () => {
     expect(() =>
       pendingReward({
-        poolLiquidity: new BN(1),
-        positionLiquidity: new BN(1),
-        stored: new BN(0),
-        checkpoint: new BN(0),
+        poolLiquidity: 1n,
+        positionLiquidity: 1n,
+        stored: 0n,
+        checkpoint: 0n,
         rewardRate: U128_MAX,
-        lastUpdateTime: new BN(0),
-        currentTime: new BN(2),
+        lastUpdateTime: 0n,
+        currentTime: 2n,
       }),
     ).toThrow(MathOverflowError);
   });
@@ -345,13 +345,13 @@ describe("pending reward", () => {
   it("throws when empty-liquidity reward time does not fit in a u64", () => {
     expect(() =>
       pendingReward({
-        poolLiquidity: new BN(0),
-        positionLiquidity: new BN(1),
-        stored: new BN(0),
-        checkpoint: new BN(0),
-        rewardRate: new BN(0),
-        lastUpdateTime: new BN(0),
-        currentTime: new BN(1),
+        poolLiquidity: 0n,
+        positionLiquidity: 1n,
+        stored: 0n,
+        checkpoint: 0n,
+        rewardRate: 0n,
+        lastUpdateTime: 0n,
+        currentTime: 1n,
         emptySeconds: U64_MAX,
       }),
     ).toThrow(MathOverflowError);
@@ -360,13 +360,13 @@ describe("pending reward", () => {
   it("throws when the reward clock moves backwards", () => {
     expect(() =>
       pendingReward({
-        poolLiquidity: new BN(1),
-        positionLiquidity: new BN(1),
-        stored: new BN(0),
-        checkpoint: new BN(0),
-        rewardRate: new BN(0),
-        lastUpdateTime: new BN(5),
-        currentTime: new BN(1),
+        poolLiquidity: 1n,
+        positionLiquidity: 1n,
+        stored: 0n,
+        checkpoint: 0n,
+        rewardRate: 0n,
+        lastUpdateTime: 5n,
+        currentTime: 1n,
       }),
     ).toThrow(MathOverflowError);
   });
@@ -374,17 +374,17 @@ describe("pending reward", () => {
 
 describe("unclaimed reward", () => {
   function rewardPool(params: {
-    liquidity: BN;
-    stored: BN;
-    rewardRate: BN;
-    lastUpdateTime: BN;
-    rewardDurationEnd: BN;
+    liquidity: bigint;
+    stored: bigint;
+    rewardRate: bigint;
+    lastUpdateTime: bigint;
+    rewardDurationEnd: bigint;
     initialized?: number;
   }): PoolState {
     return {
       liquidity: params.liquidity,
-      feeAPerLiquidity: leBytes(new BN(0)),
-      feeBPerLiquidity: leBytes(new BN(0)),
+      feeAPerLiquidity: leBytes(0n),
+      feeBPerLiquidity: leBytes(0n),
       rewardInfos: [
         {
           initialized: params.initialized ?? 1,
@@ -392,25 +392,25 @@ describe("unclaimed reward", () => {
           lastUpdateTime: params.lastUpdateTime,
           rewardRate: params.rewardRate,
           rewardPerTokenStored: leBytes(params.stored),
-          cumulativeSecondsWithEmptyLiquidityReward: new BN(0),
+          cumulativeSecondsWithEmptyLiquidityReward: 0n,
         } as RewardInfo,
       ],
     } as PoolState;
   }
 
   function rewardPosition(
-    liquidity: BN,
-    checkpoint: BN,
-    pending: BN,
+    liquidity: bigint,
+    checkpoint: bigint,
+    pending: bigint,
   ): PositionState {
     return {
       unlockedLiquidity: liquidity,
-      vestedLiquidity: new BN(0),
-      permanentLockedLiquidity: new BN(0),
-      feeAPerTokenCheckpoint: leBytes(new BN(0)),
-      feeBPerTokenCheckpoint: leBytes(new BN(0)),
-      feeAPending: new BN(0),
-      feeBPending: new BN(0),
+      vestedLiquidity: 0n,
+      permanentLockedLiquidity: 0n,
+      feeAPerTokenCheckpoint: leBytes(0n),
+      feeBPerTokenCheckpoint: leBytes(0n),
+      feeAPending: 0n,
+      feeBPending: 0n,
       rewardInfos: [
         {
           rewardPerTokenCheckpoint: leBytes(checkpoint),
@@ -422,16 +422,16 @@ describe("unclaimed reward", () => {
 
   it("projects emissions when currentTime is passed", () => {
     const pool = rewardPool({
-      liquidity: new BN(1),
-      stored: new BN(0),
-      rewardRate: new BN(1).shln(64),
-      lastUpdateTime: new BN(0),
-      rewardDurationEnd: new BN(100),
+      liquidity: 1n,
+      stored: 0n,
+      rewardRate: 1n << 64n,
+      lastUpdateTime: 0n,
+      rewardDurationEnd: 100n,
     });
-    const position = rewardPosition(new BN(1), new BN(0), new BN(0));
+    const position = rewardPosition(1n, 0n, 0n);
 
     const storedOnly = getUnClaimLpFee(pool, position);
-    const projected = getUnClaimLpFee(pool, position, new BN(1));
+    const projected = getUnClaimLpFee(pool, position, 1n);
 
     expect(storedOnly.rewards[0].toString()).toBe("0");
     expect(projected.rewards[0].toString()).toBe("1");
@@ -439,27 +439,23 @@ describe("unclaimed reward", () => {
 
   it("leaves an uninitialized reward slot at its pending balance", () => {
     const pool = rewardPool({
-      liquidity: new BN(1),
-      stored: new BN(1).shln(TOTAL_REWARD_SCALE),
-      rewardRate: new BN(0),
-      lastUpdateTime: new BN(0),
-      rewardDurationEnd: new BN(100),
+      liquidity: 1n,
+      stored: 1n << BigInt(TOTAL_REWARD_SCALE),
+      rewardRate: 0n,
+      lastUpdateTime: 0n,
+      rewardDurationEnd: 100n,
       initialized: 0,
     });
-    const fee = getUnClaimLpFee(
-      pool,
-      rewardPosition(new BN(1), new BN(0), new BN(7)),
-      new BN(1),
-    );
+    const fee = getUnClaimLpFee(pool, rewardPosition(1n, 0n, 7n), 1n);
 
     expect(fee.rewards[0].toString()).toBe("7");
 
     const pending = getUserRewardPending(
       pool,
-      rewardPosition(new BN(1), new BN(0), new BN(7)),
+      rewardPosition(1n, 0n, 7n),
       0,
-      new BN(1),
-      new BN(1),
+      1n,
+      1n,
     );
     expect(pending.userPendingReward.toString()).toBe("7");
     expect(pending.userRewardPerPeriod.toString()).toBe("0");
@@ -468,15 +464,15 @@ describe("unclaimed reward", () => {
   it("reports the raw reward emission when pool liquidity is zero", () => {
     const info = getRewardInfo(
       rewardPool({
-        liquidity: new BN(0),
-        stored: new BN(1).shln(TOTAL_REWARD_SCALE),
-        rewardRate: new BN(1).shln(64),
-        lastUpdateTime: new BN(0),
-        rewardDurationEnd: new BN(100),
+        liquidity: 0n,
+        stored: 1n << BigInt(TOTAL_REWARD_SCALE),
+        rewardRate: 1n << 64n,
+        lastUpdateTime: 0n,
+        rewardDurationEnd: 100n,
       }),
       0,
-      new BN(1),
-      new BN(0),
+      1n,
+      0n,
     );
 
     expect(info.rewardPerPeriod.toString()).toBe("1");
@@ -487,26 +483,26 @@ describe("unclaimed reward", () => {
 
 describe("dead liquidity quotes", () => {
   it("reads the compounding dead-liquidity reward, including a u64 wrap", () => {
-    const stored = new BN(1).shln(64).addn(9).shln(128).divn(100);
+    const stored = (((1n << 64n) + 9n) << 128n) / 100n;
     const pool = {
       collectFeeMode: CollectFeeMode.Compounding,
-      liquidity: new BN(1),
-      feeAPerLiquidity: leBytes(new BN(0)),
-      feeBPerLiquidity: leBytes(new BN(0)),
+      liquidity: 1n,
+      feeAPerLiquidity: leBytes(0n),
+      feeBPerLiquidity: leBytes(0n),
       rewardInfos: [
         {
           initialized: 1,
-          rewardDurationEnd: new BN(0),
-          lastUpdateTime: new BN(0),
-          rewardRate: new BN(0),
+          rewardDurationEnd: 0n,
+          lastUpdateTime: 0n,
+          rewardRate: 0n,
           rewardPerTokenStored: leBytes(stored),
-          cumulativeSecondsWithEmptyLiquidityReward: new BN(0),
-          deadLiquidityRewardCheckpoint: new BN(50),
+          cumulativeSecondsWithEmptyLiquidityReward: 0n,
+          deadLiquidityRewardCheckpoint: 50n,
         } as RewardInfo,
       ],
     } as PoolState;
 
-    const reward = getDeadLiquidityReward(pool, 0, new BN(0));
+    const reward = getDeadLiquidityReward(pool, 0, 0n);
     const checkpoint = mulShr256WrappingU64(
       DEAD_LIQUIDITY,
       stored,
@@ -514,32 +510,30 @@ describe("dead liquidity quotes", () => {
     );
 
     expect(checkpoint.toString()).toBe(
-      new BN(1).shln(64).addn(9).umod(U64_MODULUS).toString(),
+      (((1n << 64n) + 9n) % U64_MODULUS).toString(),
     );
-    expect(reward.toString()).toBe(
-      wrappingSubU64(checkpoint, new BN(50)).toString(),
-    );
+    expect(reward.toString()).toBe(wrappingSubU64(checkpoint, 50n).toString());
   });
 
   it("returns zero for a non-compounding pool and rejects a bad index", () => {
     const pool = {
       collectFeeMode: CollectFeeMode.OnlyB,
-      liquidity: new BN(1),
+      liquidity: 1n,
       rewardInfos: [
         {
           initialized: 1,
-          rewardDurationEnd: new BN(0),
-          lastUpdateTime: new BN(0),
-          rewardRate: new BN(0),
-          rewardPerTokenStored: leBytes(new BN(1).shln(128)),
-          cumulativeSecondsWithEmptyLiquidityReward: new BN(0),
-          deadLiquidityRewardCheckpoint: new BN(0),
+          rewardDurationEnd: 0n,
+          lastUpdateTime: 0n,
+          rewardRate: 0n,
+          rewardPerTokenStored: leBytes(1n << 128n),
+          cumulativeSecondsWithEmptyLiquidityReward: 0n,
+          deadLiquidityRewardCheckpoint: 0n,
         } as RewardInfo,
       ],
     } as PoolState;
 
-    expect(getDeadLiquidityReward(pool, 0, new BN(0)).toString()).toBe("0");
-    expect(() => getDeadLiquidityReward(pool, 2, new BN(0))).toThrow(
+    expect(getDeadLiquidityReward(pool, 0, 0n).toString()).toBe("0");
+    expect(() => getDeadLiquidityReward(pool, 2, 0n)).toThrow(
       InvalidRewardIndexError,
     );
   });
@@ -547,12 +541,12 @@ describe("dead liquidity quotes", () => {
 
 describe("vesting release", () => {
   function vesting(params: {
-    cliffPoint: BN;
-    periodFrequency: BN;
-    cliffUnlockLiquidity: BN;
-    liquidityPerPeriod: BN;
+    cliffPoint: bigint;
+    periodFrequency: bigint;
+    cliffUnlockLiquidity: bigint;
+    liquidityPerPeriod: bigint;
     numberOfPeriod: number;
-    totalReleasedLiquidity: BN;
+    totalReleasedLiquidity: bigint;
   }): VestingState {
     return { innerVesting: params } as VestingState;
   }
@@ -560,14 +554,14 @@ describe("vesting release", () => {
   it("subtracts released liquidity when the schedule has no further periods", () => {
     const available = getAvailableVestingLiquidity(
       vesting({
-        cliffPoint: new BN(10),
-        periodFrequency: new BN(0),
-        cliffUnlockLiquidity: new BN(100),
-        liquidityPerPeriod: new BN(0),
+        cliffPoint: 10n,
+        periodFrequency: 0n,
+        cliffUnlockLiquidity: 100n,
+        liquidityPerPeriod: 0n,
         numberOfPeriod: 0,
-        totalReleasedLiquidity: new BN(40),
+        totalReleasedLiquidity: 40n,
       }),
-      new BN(10),
+      10n,
     );
 
     expect(available.toString()).toBe("60");
@@ -576,14 +570,14 @@ describe("vesting release", () => {
   it("returns zero before the cliff", () => {
     const available = getAvailableVestingLiquidity(
       vesting({
-        cliffPoint: new BN(10),
-        periodFrequency: new BN(0),
-        cliffUnlockLiquidity: new BN(100),
-        liquidityPerPeriod: new BN(1),
+        cliffPoint: 10n,
+        periodFrequency: 0n,
+        cliffUnlockLiquidity: 100n,
+        liquidityPerPeriod: 1n,
         numberOfPeriod: 0,
-        totalReleasedLiquidity: new BN(0),
+        totalReleasedLiquidity: 0n,
       }),
-      new BN(9),
+      9n,
     );
 
     expect(available.toString()).toBe("0");

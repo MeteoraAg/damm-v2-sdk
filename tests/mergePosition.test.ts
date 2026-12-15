@@ -1,7 +1,11 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-
+import {
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, it } from "vitest";
 import {
   AddLiquidityParams,
   BaseFeeMode,
@@ -16,20 +20,18 @@ import {
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   PoolFeesParams,
+  U64_MAX,
 } from "../src";
 import {
-  DECIMALS,
-  LiteSVM,
-  U64_MAX,
   createAndFundWallet,
-  createSvmConnection,
-  executeTransaction,
+  createSvmRpc,
+  DECIMALS,
   getPool,
   getPosition,
   initializeSVM,
+  sendTransaction,
   setupTestContext,
 } from "./helpers";
-import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
   {
@@ -48,22 +50,22 @@ describe.each(poolModes)(
   "Merge position ($label)",
   ({ collectFeeMode, compoundingFeeBps }) => {
     let svm: LiteSVM;
-    let payer: Keypair;
-    let creator: Keypair;
-    let tokenX: PublicKey;
-    let tokenY: PublicKey;
+    let payer: KeyPairSigner;
+    let creator: KeyPairSigner;
+    let tokenX: Address;
+    let tokenY: Address;
     let ammInstance: CpAmm;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       svm = initializeSVM();
-      const root = createAndFundWallet(svm);
-      const prepareContext = setupTestContext(svm, root, false);
+      const root = await createAndFundWallet(svm);
+      const prepareContext = await setupTestContext(svm, root, false);
 
       creator = prepareContext.poolCreator;
       payer = prepareContext.payer;
       tokenX = prepareContext.tokenAMint;
       tokenY = prepareContext.tokenBMint;
-      ammInstance = new CpAmm(createSvmConnection(svm));
+      ammInstance = new CpAmm(createSvmRpc(svm));
     });
 
     it("Success merge two position", async () => {
@@ -84,10 +86,10 @@ describe.each(poolModes)(
         dynamicFee: null,
       };
 
-      const positionNft = Keypair.generate();
+      const positionNft = await generateKeyPairSigner();
 
-      const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-      const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+      const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+      const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
       const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
         ammInstance.preparePoolCreationParams({
           tokenAAmount,
@@ -98,13 +100,13 @@ describe.each(poolModes)(
         });
 
       const params: InitializeCustomizeablePoolParams = {
-        payer: payer.publicKey,
-        creator: creator.publicKey,
-        positionNft: positionNft.publicKey,
+        payer,
+        creator: creator.address,
+        positionNft,
         tokenAMint: tokenX,
         tokenBMint: tokenY,
-        tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-        tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+        tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+        tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
         sqrtMinPrice: MIN_SQRT_PRICE,
         sqrtMaxPrice: MAX_SQRT_PRICE,
         liquidityDelta: initPoolLiquidityDelta,
@@ -114,22 +116,19 @@ describe.each(poolModes)(
         activationType: 1, // 0 slot, 1 timestamp
         collectFeeMode,
         activationPoint: null,
-        tokenAProgram: TOKEN_PROGRAM_ID,
-        tokenBProgram: TOKEN_PROGRAM_ID,
+        tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+        tokenBProgram: TOKEN_PROGRAM_ADDRESS,
       };
 
-      const {
-        tx: transaction,
-        pool,
-        position,
-      } = await ammInstance.createCustomPool(params);
+      const { instructions, pool, position } =
+        await ammInstance.createCustomPool(params);
 
-      executeTransaction(svm, transaction, [payer, positionNft]);
+      await sendTransaction(svm, instructions, payer);
 
       // add liquidity
-      const poolState = getPool(svm, ammInstance._program, pool);
+      const poolState = getPool(svm, pool);
       const { liquidityDelta } = await ammInstance.getDepositQuote({
-        inAmount: new BN(1000 * 10 ** DECIMALS),
+        inAmount: BigInt(1000 * 10 ** DECIMALS),
         isTokenA: true,
         sqrtPrice: poolState.sqrtPrice,
         minSqrtPrice: poolState.sqrtMinPrice,
@@ -141,15 +140,15 @@ describe.each(poolModes)(
       });
 
       const addLiquidityParams: AddLiquidityParams = {
-        owner: creator.publicKey,
+        owner: creator,
         position,
         pool,
-        positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+        positionNftAccount: await derivePositionNftAccount(positionNft.address),
         liquidityDelta,
-        maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-        maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-        tokenAAmountThreshold: new BN(U64_MAX),
-        tokenBAmountThreshold: new BN(U64_MAX),
+        maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+        maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+        tokenAAmountThreshold: U64_MAX,
+        tokenBAmountThreshold: U64_MAX,
         tokenAMint: poolState.tokenAMint,
         tokenBMint: poolState.tokenBMint,
         tokenAVault: poolState.tokenAVault,
@@ -158,36 +157,38 @@ describe.each(poolModes)(
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
       };
       const addLiquidityTx = await ammInstance.addLiquidity(addLiquidityParams);
-      executeTransaction(svm, addLiquidityTx, [creator]);
+      await sendTransaction(svm, addLiquidityTx.instructions, creator);
 
       // create position 2
 
-      const secondPositionNft = Keypair.generate();
+      const secondPositionNft = await generateKeyPairSigner();
 
       const createPositionParams: CreatePositionParams = {
-        owner: creator.publicKey,
-        payer: creator.publicKey,
+        owner: creator.address,
+        payer: creator,
         pool,
-        positionNft: secondPositionNft.publicKey,
+        positionNft: secondPositionNft,
       };
       const createPositionTx =
         await ammInstance.createPosition(createPositionParams);
-      executeTransaction(svm, createPositionTx, [creator, secondPositionNft]);
+      await sendTransaction(svm, createPositionTx.instructions, creator);
 
       // add liquidity position 2
-      const secondPosition = derivePositionAddress(secondPositionNft.publicKey);
+      const secondPosition = await derivePositionAddress(
+        secondPositionNft.address,
+      );
       const addLiquidityParamsSecondPosition: AddLiquidityParams = {
-        owner: creator.publicKey,
+        owner: creator,
         position: secondPosition,
         pool,
-        positionNftAccount: derivePositionNftAccount(
-          secondPositionNft.publicKey,
+        positionNftAccount: await derivePositionNftAccount(
+          secondPositionNft.address,
         ),
         liquidityDelta,
-        maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-        maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-        tokenAAmountThreshold: new BN(U64_MAX),
-        tokenBAmountThreshold: new BN(U64_MAX),
+        maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+        maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+        tokenAAmountThreshold: U64_MAX,
+        tokenBAmountThreshold: U64_MAX,
         tokenAMint: poolState.tokenAMint,
         tokenBMint: poolState.tokenBMint,
         tokenAVault: poolState.tokenAVault,
@@ -198,34 +199,36 @@ describe.each(poolModes)(
       const addLiquiditySecondPositionTx = await ammInstance.addLiquidity(
         addLiquidityParamsSecondPosition,
       );
-      executeTransaction(svm, addLiquiditySecondPositionTx, [creator]);
-
-      // // merge two position
-      const secondPositionState = getPosition(
+      await sendTransaction(
         svm,
-        ammInstance._program,
-        position,
+        addLiquiditySecondPositionTx.instructions,
+        creator,
       );
 
+      // // merge two position
+      const secondPositionState = getPosition(svm, position);
+
       const mergeTx = await ammInstance.mergePosition({
-        owner: creator.publicKey,
+        owner: creator,
         positionB: position,
-        positionA: derivePositionAddress(secondPositionNft.publicKey),
+        positionA: await derivePositionAddress(secondPositionNft.address),
         poolState,
-        positionBNftAccount: derivePositionNftAccount(positionNft.publicKey),
-        positionANftAccount: derivePositionNftAccount(
-          secondPositionNft.publicKey,
+        positionBNftAccount: await derivePositionNftAccount(
+          positionNft.address,
+        ),
+        positionANftAccount: await derivePositionNftAccount(
+          secondPositionNft.address,
         ),
         positionBState: secondPositionState,
-        tokenAAmountAddLiquidityThreshold: new BN(U64_MAX),
-        tokenBAmountAddLiquidityThreshold: new BN(U64_MAX),
-        tokenAAmountRemoveLiquidityThreshold: new BN(0),
-        tokenBAmountRemoveLiquidityThreshold: new BN(0),
+        tokenAAmountAddLiquidityThreshold: U64_MAX,
+        tokenBAmountAddLiquidityThreshold: U64_MAX,
+        tokenAAmountRemoveLiquidityThreshold: 0n,
+        tokenBAmountRemoveLiquidityThreshold: 0n,
         positionBVestings: [],
-        currentPoint: new BN(0),
+        currentPoint: 0n,
       });
 
-      executeTransaction(svm, mergeTx, [creator]);
+      await sendTransaction(svm, mergeTx.instructions, creator);
     });
   },
 );

@@ -1,7 +1,11 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-
+import {
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, it } from "vitest";
 import {
   BaseFeeMode,
   CollectFeeMode,
@@ -14,15 +18,12 @@ import {
 } from "../src";
 import {
   createAndFundWallet,
-  createSvmConnection,
+  createSvmRpc,
   DECIMALS,
-  executeTransaction,
   initializeSVM,
-  LiteSVM,
   sendTransaction,
   setupTestContext,
 } from "./helpers";
-import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
   {
@@ -41,28 +42,28 @@ describe.each(poolModes)(
   "Permissionless reward ($label)",
   ({ collectFeeMode, compoundingFeeBps }) => {
     let svm: LiteSVM;
-    let payer: Keypair;
-    let creator: Keypair;
-    let tokenAMint: PublicKey;
-    let tokenBMint: PublicKey;
-    let rewardMint: PublicKey;
+    let payer: KeyPairSigner;
+    let creator: KeyPairSigner;
+    let tokenAMint: Address;
+    let tokenBMint: Address;
+    let rewardMint: Address;
     let ammInstance: CpAmm;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       svm = initializeSVM();
-      const root = createAndFundWallet(svm);
-      const prepareContext = setupTestContext(svm, root, false);
+      const root = await createAndFundWallet(svm);
+      const prepareContext = await setupTestContext(svm, root, false);
 
       creator = prepareContext.poolCreator;
       payer = prepareContext.payer;
       tokenAMint = prepareContext.tokenAMint;
       tokenBMint = prepareContext.tokenBMint;
       rewardMint = prepareContext.rewardMint;
-      ammInstance = new CpAmm(createSvmConnection(svm));
+      ammInstance = new CpAmm(createSvmRpc(svm));
     });
 
     it("Full flow ", async () => {
-      const { pool, position } = await createPool(
+      const { pool } = await createPool(
         svm,
         ammInstance,
         payer,
@@ -73,7 +74,7 @@ describe.each(poolModes)(
         compoundingFeeBps,
       );
       const rewardIndex = 0;
-      const rewardDuration = new BN(24 * 60 * 60);
+      const rewardDuration = BigInt(24 * 60 * 60);
       await rewardFlow(
         svm,
         ammInstance,
@@ -81,7 +82,7 @@ describe.each(poolModes)(
         payer,
         rewardMint,
         rewardIndex,
-        payer.publicKey,
+        payer.address,
         pool,
         rewardDuration,
       );
@@ -92,13 +93,13 @@ describe.each(poolModes)(
 async function createPool(
   svm: LiteSVM,
   ammInstance: CpAmm,
-  payer: Keypair,
-  creator: Keypair,
-  tokenAMint: PublicKey,
-  tokenBMint: PublicKey,
+  payer: KeyPairSigner,
+  creator: KeyPairSigner,
+  tokenAMint: Address,
+  tokenBMint: Address,
   collectFeeMode: CollectFeeMode,
   compoundingFeeBps: number,
-): Promise<{ pool: PublicKey; position: PublicKey }> {
+): Promise<{ pool: Address; position: Address }> {
   const baseFee = getBaseFeeParams({
     baseFeeMode: BaseFeeMode.FeeTimeSchedulerExponential,
     feeTimeSchedulerParam: {
@@ -116,10 +117,10 @@ async function createPool(
     dynamicFee: null,
   };
 
-  const positionNft = Keypair.generate();
+  const positionNft = await generateKeyPairSigner();
 
-  const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-  const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+  const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+  const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
   const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
     ammInstance.preparePoolCreationParams({
       tokenAAmount,
@@ -130,13 +131,13 @@ async function createPool(
     });
 
   const params: InitializeCustomizeablePoolParams = {
-    payer: payer.publicKey,
-    creator: creator.publicKey,
-    positionNft: positionNft.publicKey,
+    payer,
+    creator: creator.address,
+    positionNft,
     tokenAMint,
     tokenBMint,
-    tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-    tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+    tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+    tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
     sqrtMinPrice: MIN_SQRT_PRICE,
     sqrtMaxPrice: MAX_SQRT_PRICE,
     liquidityDelta: initPoolLiquidityDelta,
@@ -146,16 +147,14 @@ async function createPool(
     activationType: 1, // 0 slot, 1 timestamp
     collectFeeMode,
     activationPoint: null,
-    tokenAProgram: TOKEN_PROGRAM_ID,
-    tokenBProgram: TOKEN_PROGRAM_ID,
+    tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+    tokenBProgram: TOKEN_PROGRAM_ADDRESS,
   };
 
-  const {
-    tx: transaction,
-    pool,
-    position,
-  } = await ammInstance.createCustomPool(params);
-  executeTransaction(svm, transaction, [payer, positionNft]);
+  const { instructions, pool, position } =
+    await ammInstance.createCustomPool(params);
+
+  await sendTransaction(svm, instructions, payer);
 
   return { pool, position };
 }
@@ -163,13 +162,13 @@ async function createPool(
 async function rewardFlow(
   svm: LiteSVM,
   ammInstance: CpAmm,
-  creator: Keypair,
-  payer: Keypair,
-  rewardMint: PublicKey,
+  creator: KeyPairSigner,
+  payer: KeyPairSigner,
+  rewardMint: Address,
   rewardIndex: number,
-  funder: PublicKey,
-  pool: PublicKey,
-  rewardDuration: BN,
+  funder: Address,
+  pool: Address,
+  rewardDuration: bigint,
 ) {
   const transaction = await ammInstance.initializeReward({
     rewardDuration,
@@ -177,30 +176,30 @@ async function rewardFlow(
     rewardMint,
     pool,
     funder,
-    payer: payer.publicKey,
-    creator: creator.publicKey,
-    rewardMintProgram: TOKEN_PROGRAM_ID,
+    payer,
+    creator,
+    rewardMintProgram: TOKEN_PROGRAM_ADDRESS,
   });
 
-  sendTransaction(svm, transaction, [payer, creator]);
+  await sendTransaction(svm, transaction.instructions, payer);
 
   // update reward duration
   const updateRewardDuration = await ammInstance.updateRewardDuration({
     pool,
-    signer: creator.publicKey,
+    signer: creator,
     rewardIndex,
-    newDuration: new BN(2 * 24 * 60 * 60),
+    newDuration: BigInt(2 * 24 * 60 * 60),
   });
 
-  sendTransaction(svm, updateRewardDuration, [creator]);
+  await sendTransaction(svm, updateRewardDuration.instructions, creator);
 
   // update reward funder
   const updateRewardFunder = await ammInstance.updateRewardFunder({
     pool,
-    signer: creator.publicKey,
+    signer: creator,
     rewardIndex,
-    newFunder: creator.publicKey,
+    newFunder: creator.address,
   });
 
-  sendTransaction(svm, updateRewardFunder, [creator]);
+  await sendTransaction(svm, updateRewardFunder.instructions, creator);
 }

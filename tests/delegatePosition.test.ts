@@ -1,12 +1,20 @@
-import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import {
-  createAssociatedTokenAccountIdempotentInstruction,
-  createTransferCheckedInstruction,
-  getAssociatedTokenAddressSync,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
-import BN from "bn.js";
+  address,
+  generateKeyPairSigner,
+  isSome,
+  unwrapOption,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import {
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenIdempotentInstruction,
+  getTransferCheckedInstruction,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   CpAmm,
   derivePositionAddress,
@@ -14,52 +22,50 @@ import {
   encodeDelegatePermissions,
   getTokenProgram,
   PositionDelegatePermission,
+  U64_MAX,
 } from "../src";
 import {
   advanceTimeBy,
   createAndFundWallet,
   createPool,
-  createSvmConnection,
+  createSvmRpc,
   createUsersAndFund,
   DECIMALS,
-  executeTransaction,
   expectProgramError,
   getBalance,
   getPool,
   getPosition,
   getTokenAccount,
   initializeSVM,
-  LiteSVM,
   mintTo,
+  sendTransaction,
   setupTestContext,
-  U64_MAX,
 } from "./helpers";
-import { beforeEach, describe, expect, it } from "vitest";
 
-const FULL_AMOUNT = new BN(1_000_000 * 10 ** DECIMALS);
-const DELEGATE = new PublicKey("3mpTM845pEnwcwz9J79BphZAxv12xAsSgAe4QfBZosmz");
+const FULL_AMOUNT = BigInt(1_000_000 * 10 ** DECIMALS);
+const DELEGATE = address("3mpTM845pEnwcwz9J79BphZAxv12xAsSgAe4QfBZosmz");
 
 describe("Delegate Position", () => {
   let svm: LiteSVM;
-  let payer: Keypair;
-  let creator: Keypair;
-  let user: Keypair;
-  let funder: Keypair;
-  let delegate: Keypair;
-  let nonAuthorized: Keypair;
-  let tokenAMint: PublicKey;
-  let tokenBMint: PublicKey;
-  let rewardMint: PublicKey;
+  let payer: KeyPairSigner;
+  let creator: KeyPairSigner;
+  let user: KeyPairSigner;
+  let funder: KeyPairSigner;
+  let delegate: KeyPairSigner;
+  let nonAuthorized: KeyPairSigner;
+  let tokenAMint: Address;
+  let tokenBMint: Address;
+  let rewardMint: Address;
   let ammInstance: CpAmm;
-  let pool: PublicKey;
+  let pool: Address;
 
   const rewardIndex = 0;
-  const rewardDuration = new BN(24 * 60 * 60);
+  const rewardDuration = BigInt(24 * 60 * 60);
 
   beforeEach(async () => {
     svm = initializeSVM();
-    const root = createAndFundWallet(svm);
-    const prepareContext = setupTestContext(svm, root, false);
+    const root = await createAndFundWallet(svm);
+    const prepareContext = await setupTestContext(svm, root, false);
 
     payer = prepareContext.payer;
     creator = prepareContext.poolCreator;
@@ -69,22 +75,15 @@ describe("Delegate Position", () => {
     tokenBMint = prepareContext.tokenBMint;
     rewardMint = prepareContext.rewardMint;
 
-    delegate = createUsersAndFund(svm, root);
-    nonAuthorized = createUsersAndFund(svm, root);
+    delegate = await createUsersAndFund(svm, root);
+    nonAuthorized = await createUsersAndFund(svm, root);
 
     // delegate needs its own token balances to add liquidity on behalf of the owner
     for (const mint of [tokenAMint, tokenBMint]) {
-      mintTo(
-        svm,
-        root,
-        mint,
-        root,
-        delegate.publicKey,
-        BigInt(FULL_AMOUNT.toString()),
-      );
+      await mintTo(svm, root, mint, root, delegate.address, FULL_AMOUNT);
     }
 
-    ammInstance = new CpAmm(createSvmConnection(svm));
+    ammInstance = new CpAmm(createSvmRpc(svm));
 
     ({ pool } = await createPool(
       svm,
@@ -101,55 +100,53 @@ describe("Delegate Position", () => {
       rewardDuration,
       rewardMint,
       pool,
-      funder: funder.publicKey,
-      payer: payer.publicKey,
-      creator: creator.publicKey,
-      rewardMintProgram: TOKEN_PROGRAM_ID,
+      funder: funder.address,
+      payer,
+      creator,
+      rewardMintProgram: TOKEN_PROGRAM_ADDRESS,
     });
-    executeTransaction(svm, initRewardTx, [payer, creator]);
+    await sendTransaction(svm, initRewardTx.instructions, payer);
 
-    const rewardVault = getPool(svm, ammInstance._program, pool).rewardInfos[
-      rewardIndex
-    ].vault;
+    const rewardVault = getPool(svm, pool).rewardInfos[rewardIndex].vault;
     const fundRewardTx = await ammInstance.fundReward({
       rewardIndex,
-      funder: funder.publicKey,
+      funder,
       pool,
       carryForward: true,
-      amount: new BN(rewardDuration.toNumber() * 1000),
+      amount: rewardDuration * 1000n,
       rewardMint,
       rewardVault,
-      rewardMintProgram: TOKEN_PROGRAM_ID,
+      rewardMintProgram: TOKEN_PROGRAM_ADDRESS,
     });
-    executeTransaction(svm, fundRewardTx, [funder]);
+    await sendTransaction(svm, fundRewardTx.instructions, funder);
   });
 
   async function createUserPosition(): Promise<{
-    position: PublicKey;
-    positionNft: PublicKey;
-    positionNftAccount: PublicKey;
+    position: Address;
+    positionNft: Address;
+    positionNftAccount: Address;
   }> {
-    const positionNft = Keypair.generate();
+    const positionNft = await generateKeyPairSigner();
     const tx = await ammInstance.createPosition({
-      owner: user.publicKey,
-      payer: user.publicKey,
+      owner: user.address,
+      payer: user,
       pool,
-      positionNft: positionNft.publicKey,
+      positionNft,
     });
-    executeTransaction(svm, tx, [user, positionNft]);
+    await sendTransaction(svm, tx.instructions, user);
 
     return {
-      position: derivePositionAddress(positionNft.publicKey),
-      positionNft: positionNft.publicKey,
-      positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+      position: await derivePositionAddress(positionNft.address),
+      positionNft: positionNft.address,
+      positionNftAccount: await derivePositionNftAccount(positionNft.address),
     };
   }
 
-  async function addLiquidity(owner: Keypair, position: PublicKey) {
-    const poolState = getPool(svm, ammInstance._program, pool);
-    const positionState = getPosition(svm, ammInstance._program, position);
+  async function addLiquidity(owner: KeyPairSigner, position: Address) {
+    const poolState = getPool(svm, pool);
+    const positionState = getPosition(svm, position);
     const { liquidityDelta } = ammInstance.getDepositQuote({
-      inAmount: new BN(100 * 10 ** DECIMALS),
+      inAmount: BigInt(100 * 10 ** DECIMALS),
       isTokenA: true,
       sqrtPrice: poolState.sqrtPrice,
       minSqrtPrice: poolState.sqrtMinPrice,
@@ -160,10 +157,10 @@ describe("Delegate Position", () => {
       liquidity: poolState.liquidity,
     });
     const tx = await ammInstance.addLiquidity({
-      owner: owner.publicKey,
+      owner,
       pool,
       position,
-      positionNftAccount: derivePositionNftAccount(positionState.nftMint),
+      positionNftAccount: await derivePositionNftAccount(positionState.nftMint),
       liquidityDelta,
       maxAmountTokenA: FULL_AMOUNT,
       maxAmountTokenB: FULL_AMOUNT,
@@ -176,18 +173,18 @@ describe("Delegate Position", () => {
       tokenAProgram: getTokenProgram(poolState.tokenAFlag),
       tokenBProgram: getTokenProgram(poolState.tokenBFlag),
     });
-    executeTransaction(svm, tx, [owner]);
+    await sendTransaction(svm, tx.instructions, owner);
   }
 
   function grantPermission(
-    owner: Keypair,
-    position: PublicKey,
-    positionNftAccount: PublicKey,
-    delegateKey: PublicKey,
+    owner: KeyPairSigner,
+    position: Address,
+    positionNftAccount: Address,
+    delegateKey: Address,
     permissions: PositionDelegatePermission[],
   ) {
     return ammInstance.updateDelegatePermission({
-      owner: owner.publicKey,
+      owner,
       position,
       positionNftAccount,
       delegate: delegateKey,
@@ -209,64 +206,67 @@ describe("Delegate Position", () => {
     const tx = await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       permissions,
     );
-    executeTransaction(svm, tx, [user]);
+    await sendTransaction(svm, tx.instructions, user);
 
-    const positionState = getPosition(svm, ammInstance._program, position);
+    const positionState = getPosition(svm, position);
     expect(positionState.delegatePermission).toBe(
       encodeDelegatePermissions(permissions),
     );
 
     const nftAccount = getTokenAccount(svm, positionNftAccount);
-    expect(nftAccount.delegateOption).toBe(1);
-    expect(nftAccount.delegate.toBase58()).toBe(delegate.publicKey.toBase58());
+    expect(isSome(nftAccount.delegate)).toBe(true);
+    expect(unwrapOption(nftAccount.delegate)).toBe(delegate.address);
   });
 
   it("updateDelegatePermission uses the token account that holds the NFT", async () => {
     const { position, positionNft, positionNftAccount } =
       await createUserPosition();
-    const destination = getAssociatedTokenAddressSync(
-      positionNft,
-      user.publicKey,
-      false,
-      TOKEN_2022_PROGRAM_ID,
+    const [destination] = await findAssociatedTokenPda({
+      mint: positionNft,
+      owner: user.address,
+      tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+    });
+    await sendTransaction(
+      svm,
+      [
+        getCreateAssociatedTokenIdempotentInstruction({
+          payer: user,
+          ata: destination,
+          owner: user.address,
+          mint: positionNft,
+          tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+        }),
+        getTransferCheckedInstruction(
+          {
+            source: positionNftAccount,
+            mint: positionNft,
+            destination,
+            authority: user,
+            amount: 1n,
+            decimals: 0,
+          },
+          { programAddress: TOKEN_2022_PROGRAM_ADDRESS },
+        ),
+      ],
+      user,
     );
-    const transferTx = new Transaction().add(
-      createAssociatedTokenAccountIdempotentInstruction(
-        user.publicKey,
-        destination,
-        user.publicKey,
-        positionNft,
-        TOKEN_2022_PROGRAM_ID,
-      ),
-      createTransferCheckedInstruction(
-        positionNftAccount,
-        positionNft,
-        destination,
-        user.publicKey,
-        1,
-        0,
-        [],
-        TOKEN_2022_PROGRAM_ID,
-      ),
-    );
-    executeTransaction(svm, transferTx, [user]);
 
     const tx = await grantPermission(
       user,
       position,
       destination,
-      delegate.publicKey,
+      delegate.address,
       [PositionDelegatePermission.ClaimPositionFee],
     );
-    executeTransaction(svm, tx, [user]);
+    await sendTransaction(svm, tx.instructions, user);
 
     const moved = getTokenAccount(svm, destination);
     expect(moved.amount.toString()).toBe("1");
-    expect(moved.delegate.toBase58()).toBe(delegate.publicKey.toBase58());
+    expect(unwrapOption(moved.delegate)).toBe(delegate.address);
 
     const pda = getTokenAccount(svm, positionNftAccount);
     expect(pda.amount.toString()).toBe("0");
@@ -278,19 +278,19 @@ describe("Delegate Position", () => {
     const tx = await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       [PositionDelegatePermission.AddLiquidity],
     );
-    executeTransaction(svm, tx, [user]);
+    await sendTransaction(svm, tx.instructions, user);
 
-    const before = getPosition(svm, ammInstance._program, position);
-    expect(before.unlockedLiquidity.isZero()).toBe(true);
+    const before = getPosition(svm, position);
+    expect(before.unlockedLiquidity).toBe(0n);
 
     await addLiquidity(delegate, position);
 
-    const after = getPosition(svm, ammInstance._program, position);
-    expect(after.unlockedLiquidity.gt(before.unlockedLiquidity)).toBe(true);
+    const after = getPosition(svm, position);
+    expect(after.unlockedLiquidity).toBeGreaterThan(before.unlockedLiquidity);
   });
 
   it("delegate with RemoveLiquidity permission can remove liquidity", async () => {
@@ -300,24 +300,24 @@ describe("Delegate Position", () => {
     const tx = await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       [PositionDelegatePermission.RemoveLiquidity],
     );
-    executeTransaction(svm, tx, [user]);
+    await sendTransaction(svm, tx.instructions, user);
 
-    const before = getPosition(svm, ammInstance._program, position);
-    expect(before.unlockedLiquidity.gtn(0)).toBe(true);
+    const before = getPosition(svm, position);
+    expect(before.unlockedLiquidity).toBeGreaterThan(0n);
 
-    const poolState = getPool(svm, ammInstance._program, pool);
+    const poolState = getPool(svm, pool);
     const removeTx = await ammInstance.removeLiquidity({
-      owner: delegate.publicKey,
+      owner: delegate,
       pool,
       position,
-      positionNftAccount: derivePositionNftAccount(before.nftMint),
-      liquidityDelta: before.unlockedLiquidity.divn(2),
-      tokenAAmountThreshold: new BN(0),
-      tokenBAmountThreshold: new BN(0),
+      positionNftAccount: await derivePositionNftAccount(before.nftMint),
+      liquidityDelta: before.unlockedLiquidity / 2n,
+      tokenAAmountThreshold: 0n,
+      tokenBAmountThreshold: 0n,
       tokenAMint: poolState.tokenAMint,
       tokenBMint: poolState.tokenBMint,
       tokenAVault: poolState.tokenAVault,
@@ -325,12 +325,12 @@ describe("Delegate Position", () => {
       tokenAProgram: getTokenProgram(poolState.tokenAFlag),
       tokenBProgram: getTokenProgram(poolState.tokenBFlag),
       vestings: [],
-      currentPoint: new BN(0),
+      currentPoint: 0n,
     });
-    executeTransaction(svm, removeTx, [delegate]);
+    await sendTransaction(svm, removeTx.instructions, delegate);
 
-    const after = getPosition(svm, ammInstance._program, position);
-    expect(after.unlockedLiquidity.lt(before.unlockedLiquidity)).toBe(true);
+    const after = getPosition(svm, position);
+    expect(after.unlockedLiquidity).toBeLessThan(before.unlockedLiquidity);
   });
 
   it("delegate with ClaimReward permission can claim reward", async () => {
@@ -340,37 +340,36 @@ describe("Delegate Position", () => {
     const tx = await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       [PositionDelegatePermission.ClaimReward],
     );
-    executeTransaction(svm, tx, [user]);
+    await sendTransaction(svm, tx.instructions, user);
 
     advanceTimeBy(svm, 60 * 60);
 
-    const poolState = getPool(svm, ammInstance._program, pool);
-    const positionState = getPosition(svm, ammInstance._program, position);
-    const delegateRewardAta = getAssociatedTokenAddressSync(
-      rewardMint,
-      delegate.publicKey,
-      true,
-      TOKEN_PROGRAM_ID,
-    );
+    const poolState = getPool(svm, pool);
+    const positionState = getPosition(svm, position);
+    const [delegateRewardAta] = await findAssociatedTokenPda({
+      mint: rewardMint,
+      owner: delegate.address,
+      tokenProgram: TOKEN_PROGRAM_ADDRESS,
+    });
     const before = getBalance(svm, delegateRewardAta);
 
     const claimTx = await ammInstance.claimReward({
-      user: delegate.publicKey,
+      user: delegate,
       position,
       poolState,
       positionState,
-      positionNftAccount: derivePositionNftAccount(positionState.nftMint),
+      positionNftAccount: await derivePositionNftAccount(positionState.nftMint),
       rewardIndex,
       isSkipReward: false,
     });
-    executeTransaction(svm, claimTx, [delegate]);
+    await sendTransaction(svm, claimTx.instructions, delegate);
 
     const after = getBalance(svm, delegateRewardAta);
-    expect(after.gt(before)).toBe(true);
+    expect(after).toBeGreaterThan(before);
   });
 
   it("delegate with LockPosition permission can permanently lock the position", async () => {
@@ -380,25 +379,25 @@ describe("Delegate Position", () => {
     const tx = await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       [PositionDelegatePermission.LockPosition],
     );
-    executeTransaction(svm, tx, [user]);
+    await sendTransaction(svm, tx.instructions, user);
 
-    const before = getPosition(svm, ammInstance._program, position);
+    const before = getPosition(svm, position);
     const lockTx = await ammInstance.permanentLockPosition({
-      owner: delegate.publicKey,
+      owner: delegate,
       position,
-      positionNftAccount: derivePositionNftAccount(before.nftMint),
+      positionNftAccount: await derivePositionNftAccount(before.nftMint),
       pool,
       unlockedLiquidity: before.unlockedLiquidity,
     });
-    executeTransaction(svm, lockTx, [delegate]);
+    await sendTransaction(svm, lockTx.instructions, delegate);
 
-    const after = getPosition(svm, ammInstance._program, position);
-    expect(after.permanentLockedLiquidity.gt(new BN(0))).toBe(true);
-    expect(after.unlockedLiquidity.isZero()).toBe(true);
+    const after = getPosition(svm, position);
+    expect(after.permanentLockedLiquidity).toBeGreaterThan(0n);
+    expect(after.unlockedLiquidity).toBe(0n);
   });
 
   it("rejects a non-authorized signer", async () => {
@@ -408,10 +407,10 @@ describe("Delegate Position", () => {
     await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       [PositionDelegatePermission.AddLiquidity],
-    ).then((tx) => executeTransaction(svm, tx, [user]));
+    ).then((tx) => sendTransaction(svm, tx.instructions, user));
 
     // InvalidAuthority = 6053 = 0x17a5
     await expectProgramError(
@@ -426,10 +425,10 @@ describe("Delegate Position", () => {
     await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       [PositionDelegatePermission.AddLiquidity],
-    ).then((tx) => executeTransaction(svm, tx, [user]));
+    ).then((tx) => sendTransaction(svm, tx.instructions, user));
 
     await addLiquidity(delegate, position);
 
@@ -437,12 +436,12 @@ describe("Delegate Position", () => {
     await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
-      delegate.publicKey,
+      await derivePositionNftAccount(positionNft),
+      delegate.address,
       [],
-    ).then((tx) => executeTransaction(svm, tx, [user]));
+    ).then((tx) => sendTransaction(svm, tx.instructions, user));
 
-    const positionState = getPosition(svm, ammInstance._program, position);
+    const positionState = getPosition(svm, position);
     expect(positionState.delegatePermission).toBe(0);
 
     // InvalidPermission = 6054 = 0x17a6
@@ -455,53 +454,49 @@ describe("Delegate Position", () => {
     const tx = await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
+      await derivePositionNftAccount(positionNft),
       DELEGATE,
       [PositionDelegatePermission.ClaimPositionFee],
     );
-    executeTransaction(svm, tx, [user]);
+    await sendTransaction(svm, tx.instructions, user);
 
-    const byPool = await ammInstance.getDelegatePositionByPool(pool, DELEGATE);
-    expect(byPool.map((item) => item.position.toBase58())).toEqual([
-      position.toBase58(),
-    ]);
-    expect(byPool[0].positionNftAccount.equals(positionNftAccount)).toBe(true);
+    const cpAmm = new CpAmm(createSvmRpc(svm));
 
-    const byDelegate = await ammInstance.getPositionsByDelegate(DELEGATE);
-    expect(byDelegate.map((item) => item.position.toBase58())).toEqual([
-      position.toBase58(),
-    ]);
+    const byPool = await cpAmm.getDelegatePositionByPool(pool, DELEGATE);
+    expect(byPool.map((item) => item.position)).toEqual([position]);
+    expect(byPool[0].positionNftAccount).toBe(positionNftAccount);
 
-    const byMint = await ammInstance.getPositionsByDelegateAndTokenMint(
+    const byDelegate = await cpAmm.getPositionsByDelegate(DELEGATE);
+    expect(byDelegate.map((item) => item.position)).toEqual([position]);
+
+    const byMint = await cpAmm.getPositionsByDelegateAndTokenMint(
       DELEGATE,
       tokenAMint,
     );
-    expect(byMint.map((item) => item.pool.toBase58())).toEqual([
-      pool.toBase58(),
-    ]);
+    expect(byMint.map((item) => item.pool)).toEqual([pool]);
 
-    const otherMint = await ammInstance.getPositionsByDelegateAndTokenMint(
+    const otherMint = await cpAmm.getPositionsByDelegateAndTokenMint(
       DELEGATE,
-      Keypair.generate().publicKey,
+      (await generateKeyPairSigner()).address,
     );
     expect(otherMint).toHaveLength(0);
 
-    const otherDelegate = await ammInstance.getDelegatePositionByPool(
+    const otherDelegate = await cpAmm.getDelegatePositionByPool(
       pool,
-      user.publicKey,
+      user.address,
     );
     expect(otherDelegate).toHaveLength(0);
 
     const revokeTx = await grantPermission(
       user,
       position,
-      derivePositionNftAccount(positionNft),
+      await derivePositionNftAccount(positionNft),
       DELEGATE,
       [],
     );
-    executeTransaction(svm, revokeTx, [user]);
+    await sendTransaction(svm, revokeTx.instructions, user);
 
-    const afterRevoke = await ammInstance.getPositionsByDelegate(DELEGATE);
+    const afterRevoke = await cpAmm.getPositionsByDelegate(DELEGATE);
     expect(afterRevoke).toHaveLength(0);
   });
 });

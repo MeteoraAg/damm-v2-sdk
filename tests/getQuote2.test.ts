@@ -1,7 +1,11 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-
+import {
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   AddLiquidityParams,
   BaseFeeMode,
@@ -16,29 +20,27 @@ import {
   PoolFeesParams,
   PoolState,
   SwapMode,
+  U64_MAX,
 } from "../src";
 import {
   createAndFundWallet,
-  createSvmConnection,
+  createSvmRpc,
   DECIMALS,
-  executeTransaction,
   getPool,
   initializeSVM,
-  LiteSVM,
+  sendTransaction,
   setupTestContext,
-  U64_MAX,
 } from "./helpers";
-import { beforeEach, describe, it, expect } from "vitest";
 
 async function createPoolWithLiquidity(
   svm: LiteSVM,
   ammInstance: CpAmm,
-  payer: Keypair,
-  tokenX: PublicKey,
-  tokenY: PublicKey,
+  payer: KeyPairSigner,
+  tokenX: Address,
+  tokenY: Address,
   collectFeeMode: CollectFeeMode,
   compoundingFeeBps: number,
-): Promise<{ pool: PublicKey; position: PublicKey; positionNft: Keypair }> {
+): Promise<{ pool: Address; position: Address; positionNft: KeyPairSigner }> {
   const baseFee = getBaseFeeParams({
     baseFeeMode: BaseFeeMode.FeeTimeSchedulerLinear,
     feeTimeSchedulerParam: {
@@ -56,9 +58,9 @@ async function createPoolWithLiquidity(
     dynamicFee: null,
   };
 
-  const positionNft = Keypair.generate();
-  const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-  const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+  const positionNft = await generateKeyPairSigner();
+  const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+  const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
 
   const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
     ammInstance.preparePoolCreationParams({
@@ -70,9 +72,9 @@ async function createPoolWithLiquidity(
     });
 
   const params: InitializeCustomizeablePoolParams = {
-    payer: payer.publicKey,
-    creator: payer.publicKey,
-    positionNft: positionNft.publicKey,
+    payer,
+    creator: payer.address,
+    positionNft,
     tokenAMint: tokenX,
     tokenBMint: tokenY,
     tokenAAmount,
@@ -86,16 +88,16 @@ async function createPoolWithLiquidity(
     activationType: 1,
     collectFeeMode,
     activationPoint: null,
-    tokenAProgram: TOKEN_PROGRAM_ID,
-    tokenBProgram: TOKEN_PROGRAM_ID,
+    tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+    tokenBProgram: TOKEN_PROGRAM_ADDRESS,
   };
 
   const createResult = await ammInstance.createCustomPool(params);
-  executeTransaction(svm, createResult.tx, [payer, positionNft]);
+  await sendTransaction(svm, createResult.instructions, payer);
 
-  const poolState = getPool(svm, ammInstance._program, createResult.pool);
-  const { liquidityDelta } = await ammInstance.getDepositQuote({
-    inAmount: new BN(1000 * 10 ** DECIMALS),
+  const poolState = getPool(svm, createResult.pool);
+  const { liquidityDelta } = ammInstance.getDepositQuote({
+    inAmount: BigInt(1000 * 10 ** DECIMALS),
     isTokenA: true,
     sqrtPrice: poolState.sqrtPrice,
     minSqrtPrice: poolState.sqrtMinPrice,
@@ -107,15 +109,15 @@ async function createPoolWithLiquidity(
   });
 
   const addLiquidityParams: AddLiquidityParams = {
-    owner: payer.publicKey,
+    owner: payer,
     position: createResult.position,
     pool: createResult.pool,
-    positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+    positionNftAccount: await derivePositionNftAccount(positionNft.address),
     liquidityDelta,
-    maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-    maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-    tokenAAmountThreshold: new BN(U64_MAX),
-    tokenBAmountThreshold: new BN(U64_MAX),
+    maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+    maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+    tokenAAmountThreshold: U64_MAX,
+    tokenBAmountThreshold: U64_MAX,
     tokenAMint: poolState.tokenAMint,
     tokenBMint: poolState.tokenBMint,
     tokenAVault: poolState.tokenAVault,
@@ -123,8 +125,8 @@ async function createPoolWithLiquidity(
     tokenAProgram: getTokenProgram(poolState.tokenAFlag),
     tokenBProgram: getTokenProgram(poolState.tokenBFlag),
   };
-  const addLiquidityTx = await ammInstance.addLiquidity(addLiquidityParams);
-  executeTransaction(svm, addLiquidityTx, [payer]);
+  const addLiquidity = await ammInstance.addLiquidity(addLiquidityParams);
+  await sendTransaction(svm, addLiquidity.instructions, payer);
 
   return {
     pool: createResult.pool,
@@ -136,18 +138,18 @@ async function createPoolWithLiquidity(
 describe("getQuote2", () => {
   describe("Concentrated liquidity pool (BothToken)", () => {
     let svm: LiteSVM;
-    let payer: Keypair;
+    let payer: KeyPairSigner;
     let ammInstance: CpAmm;
-    let pool: PublicKey;
+    let pool: Address;
     let poolState: PoolState;
 
     beforeEach(async () => {
       svm = initializeSVM();
-      const root = createAndFundWallet(svm);
-      const prepareContext = setupTestContext(svm, root, false);
+      const root = await createAndFundWallet(svm);
+      const prepareContext = await setupTestContext(svm, root, false);
 
       payer = prepareContext.payer;
-      ammInstance = new CpAmm(createSvmConnection(svm));
+      ammInstance = new CpAmm(createSvmRpc(svm));
 
       const result = await createPoolWithLiquidity(
         svm,
@@ -160,13 +162,13 @@ describe("getQuote2", () => {
       );
       pool = result.pool;
 
-      poolState = getPool(svm, ammInstance._program, pool);
+      poolState = getPool(svm, pool);
     });
 
     it("ExactIn: returns valid quote with zero compounding fee", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountIn = new BN(100 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountIn = BigInt(100 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenAMint,
@@ -180,18 +182,18 @@ describe("getQuote2", () => {
         amountIn,
       });
 
-      expect(quote.outputAmount.gt(new BN(0))).toBe(true);
-      expect(quote.includedFeeInputAmount.eq(amountIn)).toBe(true);
+      expect(quote.outputAmount).toBeGreaterThan(0n);
+      expect(quote.includedFeeInputAmount).toBe(amountIn);
       expect(quote.minimumAmountOut).toBeDefined();
-      expect(quote.minimumAmountOut!.lte(quote.outputAmount)).toBe(true);
-      expect(quote.claimingFee.gt(new BN(0))).toBe(true);
-      expect(quote.compoundingFee.eq(new BN(0))).toBe(true);
+      expect(quote.minimumAmountOut).toBeLessThanOrEqual(quote.outputAmount);
+      expect(quote.claimingFee).toBeGreaterThan(0n);
+      expect(quote.compoundingFee).toBe(0n);
     });
 
     it("ExactOut: returns valid quote with required input amount", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountOut = new BN(50 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountOut = BigInt(50 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenAMint,
@@ -205,19 +207,19 @@ describe("getQuote2", () => {
         amountOut,
       });
 
-      expect(quote.outputAmount.eq(amountOut)).toBe(true);
-      expect(quote.includedFeeInputAmount.gt(new BN(0))).toBe(true);
+      expect(quote.outputAmount).toBe(amountOut);
+      expect(quote.includedFeeInputAmount).toBeGreaterThan(0n);
       expect(quote.maximumAmountIn).toBeDefined();
-      expect(quote.maximumAmountIn!.gte(quote.includedFeeInputAmount)).toBe(
-        true,
+      expect(quote.maximumAmountIn).toBeGreaterThanOrEqual(
+        quote.includedFeeInputAmount,
       );
-      expect(quote.compoundingFee.eq(new BN(0))).toBe(true);
+      expect(quote.compoundingFee).toBe(0n);
     });
 
     it("PartialFill: returns valid quote allowing partial consumption", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountIn = new BN(100 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountIn = BigInt(100 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenAMint,
@@ -231,15 +233,15 @@ describe("getQuote2", () => {
         amountIn,
       });
 
-      expect(quote.outputAmount.gt(new BN(0))).toBe(true);
+      expect(quote.outputAmount).toBeGreaterThan(0n);
       expect(quote.minimumAmountOut).toBeDefined();
-      expect(quote.compoundingFee.eq(new BN(0))).toBe(true);
+      expect(quote.compoundingFee).toBe(0n);
     });
 
     it("ExactIn B-to-A: returns valid quote for reverse direction", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountIn = new BN(100 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountIn = BigInt(100 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenBMint,
@@ -253,26 +255,26 @@ describe("getQuote2", () => {
         amountIn,
       });
 
-      expect(quote.outputAmount.gt(new BN(0))).toBe(true);
-      expect(quote.claimingFee.gt(new BN(0))).toBe(true);
-      expect(quote.compoundingFee.eq(new BN(0))).toBe(true);
+      expect(quote.outputAmount).toBeGreaterThan(0n);
+      expect(quote.claimingFee).toBeGreaterThan(0n);
+      expect(quote.compoundingFee).toBe(0n);
     });
   });
 
   describe("Compounding liquidity pool", () => {
     let svm: LiteSVM;
-    let payer: Keypair;
+    let payer: KeyPairSigner;
     let ammInstance: CpAmm;
-    let pool: PublicKey;
+    let pool: Address;
     let poolState: PoolState;
 
     beforeEach(async () => {
       svm = initializeSVM();
-      const root = createAndFundWallet(svm);
-      const prepareContext = setupTestContext(svm, root, false);
+      const root = await createAndFundWallet(svm);
+      const prepareContext = await setupTestContext(svm, root, false);
 
       payer = prepareContext.payer;
-      ammInstance = new CpAmm(createSvmConnection(svm));
+      ammInstance = new CpAmm(createSvmRpc(svm));
 
       const result = await createPoolWithLiquidity(
         svm,
@@ -285,13 +287,13 @@ describe("getQuote2", () => {
       );
       pool = result.pool;
 
-      poolState = getPool(svm, ammInstance._program, pool);
+      poolState = getPool(svm, pool);
     });
 
     it("ExactIn A-to-B: returns valid quote with compounding fee split", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountIn = new BN(100 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountIn = BigInt(100 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenAMint,
@@ -305,22 +307,23 @@ describe("getQuote2", () => {
         amountIn,
       });
 
-      expect(quote.outputAmount.gt(new BN(0))).toBe(true);
-      expect(quote.includedFeeInputAmount.eq(amountIn)).toBe(true);
+      expect(quote.outputAmount).toBeGreaterThan(0n);
+      expect(quote.includedFeeInputAmount).toBe(amountIn);
       expect(quote.minimumAmountOut).toBeDefined();
-      expect(quote.minimumAmountOut!.lte(quote.outputAmount)).toBe(true);
+      expect(quote.minimumAmountOut).toBeLessThanOrEqual(quote.outputAmount);
 
-      const totalFee = quote.claimingFee
-        .add(quote.compoundingFee)
-        .add(quote.protocolFee)
-        .add(quote.referralFee);
-      expect(totalFee.gt(new BN(0))).toBe(true);
+      const totalFee =
+        quote.claimingFee +
+        quote.compoundingFee +
+        quote.protocolFee +
+        quote.referralFee;
+      expect(totalFee).toBeGreaterThan(0n);
     });
 
     it("ExactIn B-to-A: returns valid quote with fees on input", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountIn = new BN(100 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountIn = BigInt(100 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenBMint,
@@ -334,20 +337,21 @@ describe("getQuote2", () => {
         amountIn,
       });
 
-      expect(quote.outputAmount.gt(new BN(0))).toBe(true);
-      expect(quote.excludedFeeInputAmount.lt(amountIn)).toBe(true);
+      expect(quote.outputAmount).toBeGreaterThan(0n);
+      expect(quote.excludedFeeInputAmount).toBeLessThan(amountIn);
 
-      const totalFee = quote.claimingFee
-        .add(quote.compoundingFee)
-        .add(quote.protocolFee)
-        .add(quote.referralFee);
-      expect(totalFee.gt(new BN(0))).toBe(true);
+      const totalFee =
+        quote.claimingFee +
+        quote.compoundingFee +
+        quote.protocolFee +
+        quote.referralFee;
+      expect(totalFee).toBeGreaterThan(0n);
     });
 
     it("ExactOut: returns valid quote for compounding pool", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountOut = new BN(50 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountOut = BigInt(50 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenAMint,
@@ -361,18 +365,18 @@ describe("getQuote2", () => {
         amountOut,
       });
 
-      expect(quote.outputAmount.eq(amountOut)).toBe(true);
-      expect(quote.includedFeeInputAmount.gt(new BN(0))).toBe(true);
+      expect(quote.outputAmount).toBe(amountOut);
+      expect(quote.includedFeeInputAmount).toBeGreaterThan(0n);
       expect(quote.maximumAmountIn).toBeDefined();
-      expect(quote.maximumAmountIn!.gte(quote.includedFeeInputAmount)).toBe(
-        true,
+      expect(quote.maximumAmountIn).toBeGreaterThanOrEqual(
+        quote.includedFeeInputAmount,
       );
     });
 
     it("PartialFill: returns valid quote for compounding pool", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountIn = new BN(100 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountIn = BigInt(100 * 10 ** DECIMALS);
 
       const quote = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenAMint,
@@ -386,14 +390,14 @@ describe("getQuote2", () => {
         amountIn,
       });
 
-      expect(quote.outputAmount.gt(new BN(0))).toBe(true);
+      expect(quote.outputAmount).toBeGreaterThan(0n);
       expect(quote.minimumAmountOut).toBeDefined();
     });
 
     it("ExactIn with referral: splits referral fee correctly", async () => {
       const clock = svm.getClock();
-      const currentPoint = new BN(Number(clock.unixTimestamp));
-      const amountIn = new BN(100 * 10 ** DECIMALS);
+      const currentPoint = clock.unixTimestamp;
+      const amountIn = BigInt(100 * 10 ** DECIMALS);
 
       const quoteNoReferral = ammInstance.getQuote2({
         inputTokenMint: poolState.tokenAMint,
@@ -419,18 +423,20 @@ describe("getQuote2", () => {
         amountIn,
       });
 
-      expect(quoteNoReferral.referralFee.eq(new BN(0))).toBe(true);
-      expect(quoteWithReferral.referralFee.gte(new BN(0))).toBe(true);
+      expect(quoteNoReferral.referralFee).toBe(0n);
+      expect(quoteWithReferral.referralFee).toBeGreaterThanOrEqual(0n);
 
-      const totalFeeNoRef = quoteNoReferral.claimingFee
-        .add(quoteNoReferral.compoundingFee)
-        .add(quoteNoReferral.protocolFee);
-      const totalFeeWithRef = quoteWithReferral.claimingFee
-        .add(quoteWithReferral.compoundingFee)
-        .add(quoteWithReferral.protocolFee)
-        .add(quoteWithReferral.referralFee);
+      const totalFeeNoRef =
+        quoteNoReferral.claimingFee +
+        quoteNoReferral.compoundingFee +
+        quoteNoReferral.protocolFee;
+      const totalFeeWithRef =
+        quoteWithReferral.claimingFee +
+        quoteWithReferral.compoundingFee +
+        quoteWithReferral.protocolFee +
+        quoteWithReferral.referralFee;
 
-      expect(totalFeeNoRef.eq(totalFeeWithRef)).toBe(true);
+      expect(totalFeeNoRef).toBe(totalFeeWithRef);
     });
   });
 });

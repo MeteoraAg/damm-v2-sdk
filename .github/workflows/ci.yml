@@ -32,6 +32,9 @@ jobs:
       - name: Lint
         run: pnpm run lint
 
+      - name: Generated client matches the IDL
+        run: pnpm generate && git add --intent-to-add src/generated && git diff --exit-code --stat -- src/generated
+
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest

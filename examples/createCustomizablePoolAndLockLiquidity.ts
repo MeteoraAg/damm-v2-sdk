@@ -1,5 +1,20 @@
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { BN } from "@coral-xyz/anchor";
+import {
+  address,
+  appendTransactionMessageInstructions,
+  assertIsTransactionWithBlockhashLifetime,
+  createKeyPairSignerFromBytes,
+  createSolanaRpc,
+  createTransactionMessage,
+  generateKeyPairSigner,
+  getBase64EncodedWireTransaction,
+  pipe,
+  setTransactionMessageFeePayerSigner,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransactionMessageWithSigners,
+  type Address,
+  type Instruction,
+  type TransactionSigner,
+} from "@solana/kit";
 import {
   ActivationType,
   BaseFeeMode,
@@ -10,20 +25,21 @@ import {
   getSqrtPriceFromPrice,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
-  PoolFeesParams,
+  NATIVE_MINT,
+  type LiquidityDeltaParams,
+  type PoolFeesParams,
 } from "../src";
 import {
-  getMint,
-  NATIVE_MINT,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
+  fetchMint,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
 
 (async () => {
   const POOL_CONFIG = {
     keypairPath: "~/.config/solana/id.json",
-    rpcUrl: clusterApiUrl("devnet"),
-    tokenAMint: new PublicKey("Hy3yvkb8am3xcdN8nfbtKshAhF6hiYU4h5f3F5jTcBvy"),
+    rpcUrl: "https://api.devnet.solana.com",
+    tokenAMint: address("Hy3yvkb8am3xcdN8nfbtKshAhF6hiYU4h5f3F5jTcBvy"),
     tokenBMint: NATIVE_MINT,
     tokenADecimals: 9,
     tokenBDecimals: 9,
@@ -39,40 +55,51 @@ import {
     totalDuration: 3600, // 60 * 60
   };
 
-  const wallet = Keypair.fromSecretKey(
+  const wallet = await createKeyPairSignerFromBytes(
     Uint8Array.from(Uint8Array.from(require(POOL_CONFIG.keypairPath))),
   );
 
-  const connection = new Connection(POOL_CONFIG.rpcUrl);
-  const cpAmm = new CpAmm(connection);
-
-  const tokenAAccountInfo = await connection.getAccountInfo(
-    POOL_CONFIG.tokenAMint,
-  );
-
-  let tokenAProgram = TOKEN_PROGRAM_ID;
-  let tokenAInfo = null;
-  if (tokenAAccountInfo.owner.equals(TOKEN_2022_PROGRAM_ID)) {
-    tokenAProgram = tokenAAccountInfo.owner;
-    const baseMint = await getMint(
-      connection,
-      POOL_CONFIG.tokenAMint,
-      connection.commitment,
-      tokenAProgram,
+  const rpc = createSolanaRpc(POOL_CONFIG.rpcUrl);
+  async function sign(
+    instructions: Instruction[],
+    feePayer: TransactionSigner,
+  ) {
+    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
+    const message = pipe(
+      createTransactionMessage({ version: 0 }),
+      (m) => setTransactionMessageFeePayerSigner(feePayer, m),
+      (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+      (m) => appendTransactionMessageInstructions(instructions, m),
     );
-    const epochInfo = await connection.getEpochInfo();
+    const transaction = await signTransactionMessageWithSigners(message);
+    assertIsTransactionWithBlockhashLifetime(transaction);
+    return transaction;
+  }
+
+  const cpAmm = new CpAmm(rpc);
+
+  const tokenAAccountInfo = await rpc
+    .getAccountInfo(POOL_CONFIG.tokenAMint, { encoding: "base64" })
+    .send();
+
+  let tokenAProgram: Address = TOKEN_PROGRAM_ADDRESS;
+  let tokenAInfo: LiquidityDeltaParams["tokenAInfo"];
+  if (tokenAAccountInfo.value?.owner === TOKEN_2022_PROGRAM_ADDRESS) {
+    tokenAProgram = tokenAAccountInfo.value.owner;
+    const baseMint = await fetchMint(rpc, POOL_CONFIG.tokenAMint);
+    const epochInfo = await rpc.getEpochInfo().send();
     tokenAInfo = {
       mint: baseMint,
       currentEpoch: epochInfo.epoch,
     };
   }
 
-  const tokenAAmountInLamport = new BN(POOL_CONFIG.maxTokenAAmount).mul(
-    new BN(10 ** POOL_CONFIG.tokenADecimals),
-  );
-  const tokenBAmountInLamport = new BN(POOL_CONFIG.maxTokenBAmount).mul(
-    new BN(10 ** POOL_CONFIG.tokenBDecimals),
-  );
+  const tokenAAmountInLamport =
+    BigInt(POOL_CONFIG.maxTokenAAmount) *
+    BigInt(10 ** POOL_CONFIG.tokenADecimals);
+  const tokenBAmountInLamport =
+    BigInt(POOL_CONFIG.maxTokenBAmount) *
+    BigInt(10 ** POOL_CONFIG.tokenBDecimals);
   const initSqrtPrice = getSqrtPriceFromPrice(
     POOL_CONFIG.initialPrice.toString(),
     POOL_CONFIG.tokenADecimals,
@@ -107,16 +134,12 @@ import {
     padding: 0,
     dynamicFee: dynamicFeeParams,
   };
-  const positionNft = Keypair.generate();
+  const positionNft = await generateKeyPairSigner();
 
-  const {
-    tx: initCustomizePoolTx,
-    pool,
-    position,
-  } = await cpAmm.createCustomPool({
-    payer: wallet.publicKey,
-    creator: wallet.publicKey,
-    positionNft: positionNft.publicKey,
+  const { instructions } = await cpAmm.createCustomPool({
+    payer: wallet,
+    creator: wallet,
+    positionNft,
     tokenAMint: POOL_CONFIG.tokenAMint,
     tokenBMint: POOL_CONFIG.tokenBMint,
     tokenAAmount: tokenAAmountInLamport,
@@ -131,24 +154,20 @@ import {
     collectFeeMode: 0,
     activationPoint: null,
     tokenAProgram,
-    tokenBProgram: TOKEN_PROGRAM_ID,
+    tokenBProgram: TOKEN_PROGRAM_ADDRESS,
     isLockLiquidity: POOL_CONFIG.isLockLiquidity,
   });
 
-  initCustomizePoolTx.recentBlockhash = (
-    await connection.getLatestBlockhash()
-  ).blockhash;
-  initCustomizePoolTx.feePayer = wallet.publicKey;
-  initCustomizePoolTx.partialSign(wallet);
-  initCustomizePoolTx.partialSign(positionNft);
+  const transaction = await sign(instructions, wallet);
+  const wireTransaction = getBase64EncodedWireTransaction(transaction);
 
-  console.log(await connection.simulateTransaction(initCustomizePoolTx));
-  //   const signature = await connection.sendRawTransaction(
-  //     initCustomizePoolTx.serialize()
-  //   );
-  //   console.log({
-  //     signature,
-  //     pool: pool.toString(),
-  //     position: position.toString(),
-  //   });
+  console.log(
+    await rpc
+      .simulateTransaction(wireTransaction, { encoding: "base64" })
+      .send(),
+  );
+  //   const signature = await rpc
+  //     .sendTransaction(wireTransaction, { encoding: "base64" })
+  //     .send();
+  //   console.log({ signature });
 })();

@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## damm_v2_sdk [2.0.0]
+
+### Changed
+
+- **Breaking:** The SDK is built on `@solana/kit`, which is a peer dependency. Every function that took or returned a type of `@solana/web3.js`, `@coral-xyz/anchor`, `@solana/spl-token` or `bn.js` has a new signature.
+- `new CpAmm(rpc)` takes a Kit RPC in place of a `Connection`. Reads use the default commitment of the RPC.
+- The builders return `{ instructions }`, the Kit instructions of one transaction, in place of a `Transaction`. `createCustomPool` and `createCustomPoolWithDynamicConfig` return `{ instructions, pool, position }`. The caller sets the fee payer and the lifetime, signs and sends.
+- A builder parameter whose account signs is a `TransactionSigner`, which the builder attaches to its instructions. Every other key is an `Address`. The `creator` of the pool-creation builders is a `TransactionSigner` when `isLockLiquidity` is `true`.
+- Keys are an `Address` in place of a `PublicKey`, 64-bit and wider integers are a `bigint` in place of a `BN`, and byte arrays are a `ReadonlyUint8Array` in place of a `Buffer` or a `number[]`.
+- Number arguments for values the program stores as integers, such as a percentage, a fee in basis points, a period count or a duration, have to be integers. A fractional value throws a `RangeError` in the functions that compute with it, where earlier releases accepted it.
+- The account and parameter types are the generated ones, under the same names.
+- The `derive*` functions are async.
+- The quote functions take a mint as the `Account<Mint>` of `@solana-program/token-2022`, in place of the `Mint` of `@solana/spl-token`.
+- `getOrCreateATAInstruction` and `unwrapSOLInstruction` no longer take `allowOwnerOffCurve`, and `getOrCreateATAInstruction` requires `payer`. `getTokenDecimals` no longer takes `tokenProgram`.
+- Renamed `CP_AMM_PROGRAM_ID` to `CP_AMM_PROGRAM_ADDRESS` and `ACCESS_REGISTRY_PROGRAM_ID` to `ACCESS_REGISTRY_PROGRAM_ADDRESS`.
+
+### Added
+
+- Added a client generated from the IDL with Codama, exported next to `CpAmm`. For each instruction of the program it has a builder and a parser (`get<Name>Instruction`, `parse<Name>Instruction`), for each account a decoder and fetchers (`decode<Name>`, `fetch<Name>`, `fetchAll<Name>`), and for each event a decoder (`get<Name>EventDecoder`), with the program's errors as `CP_AMM_ERROR__<NAME>`.
+- Added the constant `NATIVE_MINT`, the function `deriveEventAuthority` and the types `CpAmmRpc` and `PoolCreator`.
+
+### Fixed
+
+- `claimPositionFee` throws `tempWSolAccount is required when receiver is set and a token is native SOL` when that account is left out. It failed with a `TypeError` before.
+
+### Removed
+
+- Removed `getSimulationComputeUnits`, `getEstimatedComputeUnitUsageWithBuffer`, `getEstimatedComputeUnitIxWithBuffer`, `MAX_CU_BUFFER` and `MIN_CU_BUFFER`.
+- Removed `cpAmmCoder`, the `AmmProgram` type and the `_program` property of `CpAmm`. `CpAmm` has `rpc`.
+- Removed the dependencies `@solana/web3.js`, `@coral-xyz/anchor`, `@solana/spl-token`, `bn.js` and `invariant`.
+
 ## damm_v2_sdk [1.6.0]
 
 ### Changed

@@ -1,5 +1,23 @@
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { BN } from "@coral-xyz/anchor";
+import {
+  address,
+  appendTransactionMessageInstructions,
+  assertIsTransactionWithBlockhashLifetime,
+  createKeyPairSignerFromBytes,
+  createSolanaRpc,
+  createSolanaRpcSubscriptions,
+  createTransactionMessage,
+  generateKeyPairSigner,
+  getBase64EncodedWireTransaction,
+  getSignatureFromTransaction,
+  pipe,
+  sendAndConfirmTransactionFactory,
+  setTransactionMessageFeePayerSigner,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransactionMessageWithSigners,
+  type Address,
+  type Instruction,
+  type TransactionSigner,
+} from "@solana/kit";
 import {
   ActivationType,
   BaseFeeMode,
@@ -10,14 +28,15 @@ import {
   getSqrtPriceFromPrice,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
-  PoolFeesParams,
+  NATIVE_MINT,
+  type LiquidityDeltaParams,
+  type PoolFeesParams,
 } from "../src";
 import {
-  getMint,
-  NATIVE_MINT,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
+  fetchMint,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
 import fs from "fs";
 import path from "path";
 
@@ -57,10 +76,10 @@ const DRY_RUN = true;
   const POOL_CONFIG = {
     // Update this path to your keypair
     keypairPath: "~/.config/solana/id.json",
-    rpcUrl: clusterApiUrl("devnet"),
+    rpcUrl: "https://api.devnet.solana.com",
     // Token mints - UPDATE THESE TO YOUR ACTUAL TOKENS!
     // NOTE: createCustomPool only allows ONE pool per token pair
-    tokenAMint: new PublicKey("Bqn5Pkffz8izgXA7QxxL6vyw3LW9qK312WLe8nHhN27M"), // Test SPL token
+    tokenAMint: address("Bqn5Pkffz8izgXA7QxxL6vyw3LW9qK312WLe8nHhN27M"), // Test SPL token
     tokenBMint: NATIVE_MINT, // Wrapped SOL as quote token
     tokenADecimals: 9, // Test token has 9 decimals
     tokenBDecimals: 9, // SOL has 9 decimals
@@ -80,25 +99,60 @@ const DRY_RUN = true;
     isLockLiquidity: false,
     // Dynamic config address - you need to create this first or use an existing one
     // Set to null to skip (will error if not provided)
-    dynamicConfig: null as PublicKey | null,
-    poolCreatorAuthority: null as PublicKey | null, // Will be set to wallet
+    dynamicConfig: null as Address | null,
+    poolCreatorAuthority: null as TransactionSigner | null, // Will be set to wallet
   };
 
   // Load wallet from keypair file
   const keypairData = JSON.parse(
     fs.readFileSync(path.resolve(POOL_CONFIG.keypairPath), "utf-8"),
   );
-  const wallet = Keypair.fromSecretKey(Uint8Array.from(keypairData));
+  const wallet = await createKeyPairSignerFromBytes(
+    Uint8Array.from(keypairData),
+  );
 
-  console.log("Wallet:", wallet.publicKey.toBase58());
+  console.log("Wallet:", wallet.address);
   console.log("DRY_RUN:", DRY_RUN);
 
-  const connection = new Connection(POOL_CONFIG.rpcUrl, "confirmed");
-  const cpAmm = new CpAmm(connection);
+  const rpc = createSolanaRpc(POOL_CONFIG.rpcUrl);
+  const rpcSubscriptions = createSolanaRpcSubscriptions(
+    POOL_CONFIG.rpcUrl.replace(/^http/, "ws"),
+  );
+  const sendAndConfirm = sendAndConfirmTransactionFactory({
+    rpc,
+    rpcSubscriptions,
+  });
+
+  async function sign(
+    instructions: Instruction[],
+    feePayer: TransactionSigner,
+  ) {
+    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
+    const message = pipe(
+      createTransactionMessage({ version: 0 }),
+      (m) => setTransactionMessageFeePayerSigner(feePayer, m),
+      (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+      (m) => appendTransactionMessageInstructions(instructions, m),
+    );
+    const transaction = await signTransactionMessageWithSigners(message);
+    assertIsTransactionWithBlockhashLifetime(transaction);
+    return transaction;
+  }
+
+  async function send(
+    instructions: Instruction[],
+    feePayer: TransactionSigner,
+  ) {
+    const transaction = await sign(instructions, feePayer);
+    await sendAndConfirm(transaction, { commitment: "confirmed" });
+    return getSignatureFromTransaction(transaction);
+  }
+
+  const cpAmm = new CpAmm(rpc);
 
   // Check wallet balance
-  const balance = await connection.getBalance(wallet.publicKey);
-  console.log("Wallet balance:", balance / 1e9, "SOL");
+  const { value: balance } = await rpc.getBalance(wallet.address).send();
+  console.log("Wallet balance:", Number(balance) / 1e9, "SOL");
 
   if (balance < 0.05 * 1e9) {
     console.error("Insufficient balance. Need at least 0.05 SOL for fees.");
@@ -106,21 +160,16 @@ const DRY_RUN = true;
   }
 
   // Get token A info (for Token-2022 support)
-  const tokenAAccountInfo = await connection.getAccountInfo(
-    POOL_CONFIG.tokenAMint,
-  );
+  const tokenAAccountInfo = await rpc
+    .getAccountInfo(POOL_CONFIG.tokenAMint, { encoding: "base64" })
+    .send();
 
-  let tokenAProgram = TOKEN_PROGRAM_ID;
-  let tokenAInfo = null;
-  if (tokenAAccountInfo?.owner.equals(TOKEN_2022_PROGRAM_ID)) {
-    tokenAProgram = tokenAAccountInfo.owner;
-    const baseMint = await getMint(
-      connection,
-      POOL_CONFIG.tokenAMint,
-      connection.commitment,
-      tokenAProgram,
-    );
-    const epochInfo = await connection.getEpochInfo();
+  let tokenAProgram: Address = TOKEN_PROGRAM_ADDRESS;
+  let tokenAInfo: LiquidityDeltaParams["tokenAInfo"];
+  if (tokenAAccountInfo.value?.owner === TOKEN_2022_PROGRAM_ADDRESS) {
+    tokenAProgram = tokenAAccountInfo.value.owner;
+    const baseMint = await fetchMint(rpc, POOL_CONFIG.tokenAMint);
+    const epochInfo = await rpc.getEpochInfo().send();
     tokenAInfo = {
       mint: baseMint,
       currentEpoch: epochInfo.epoch,
@@ -128,19 +177,19 @@ const DRY_RUN = true;
   }
 
   // Get token B info
-  const tokenBAccountInfo = await connection.getAccountInfo(
-    POOL_CONFIG.tokenBMint,
-  );
-  let tokenBProgram = TOKEN_PROGRAM_ID;
-  if (tokenBAccountInfo?.owner.equals(TOKEN_2022_PROGRAM_ID)) {
-    tokenBProgram = tokenBAccountInfo.owner;
+  const tokenBAccountInfo = await rpc
+    .getAccountInfo(POOL_CONFIG.tokenBMint, { encoding: "base64" })
+    .send();
+  let tokenBProgram: Address = TOKEN_PROGRAM_ADDRESS;
+  if (tokenBAccountInfo.value?.owner === TOKEN_2022_PROGRAM_ADDRESS) {
+    tokenBProgram = tokenBAccountInfo.value.owner;
   }
 
   // Calculate amounts in lamports
-  const tokenAAmountInLamport = new BN(
+  const tokenAAmountInLamport = BigInt(
     Math.floor(POOL_CONFIG.maxTokenAAmount * 10 ** POOL_CONFIG.tokenADecimals),
   );
-  const tokenBAmountInLamport = new BN(
+  const tokenBAmountInLamport = BigInt(
     Math.floor(POOL_CONFIG.maxTokenBAmount * 10 ** POOL_CONFIG.tokenBDecimals),
   );
 
@@ -207,20 +256,20 @@ const DRY_RUN = true;
     dynamicFee: dynamicFeeParams,
   };
 
-  const positionNft = Keypair.generate();
+  const positionNft = await generateKeyPairSigner();
 
   // If dynamic config is not provided, use createCustomPool instead
   if (!POOL_CONFIG.dynamicConfig) {
     console.log("\nNo dynamic config provided, using createCustomPool...");
 
     const {
-      tx: initCustomizePoolTx,
+      instructions: initCustomizePoolInstructions,
       pool,
       position,
     } = await cpAmm.createCustomPool({
-      payer: wallet.publicKey,
-      creator: wallet.publicKey,
-      positionNft: positionNft.publicKey,
+      payer: wallet,
+      creator: wallet,
+      positionNft,
       tokenAMint: POOL_CONFIG.tokenAMint,
       tokenBMint: POOL_CONFIG.tokenBMint,
       tokenAAmount: tokenAAmountInLamport,
@@ -239,21 +288,20 @@ const DRY_RUN = true;
       isLockLiquidity: POOL_CONFIG.isLockLiquidity,
     });
 
-    initCustomizePoolTx.recentBlockhash = (
-      await connection.getLatestBlockhash()
-    ).blockhash;
-    initCustomizePoolTx.feePayer = wallet.publicKey;
-    initCustomizePoolTx.partialSign(wallet);
-    initCustomizePoolTx.partialSign(positionNft);
-
-    console.log("\nPool Address:", pool.toString());
-    console.log("Position Address:", position.toString());
-    console.log("Position NFT:", positionNft.publicKey.toString());
+    console.log("\nPool Address:", pool);
+    console.log("Position Address:", position);
+    console.log("Position NFT:", positionNft.address);
 
     if (DRY_RUN) {
       console.log("\n--- DRY RUN: Simulating transaction ---");
-      const simulation =
-        await connection.simulateTransaction(initCustomizePoolTx);
+      const simulation = await rpc
+        .simulateTransaction(
+          getBase64EncodedWireTransaction(
+            await sign(initCustomizePoolInstructions, wallet),
+          ),
+          { encoding: "base64" },
+        )
+        .send();
       console.log("Simulation result:", simulation.value.err || "Success");
       if (simulation.value.logs) {
         console.log("Logs:", simulation.value.logs.slice(-10).join("\n"));
@@ -261,10 +309,7 @@ const DRY_RUN = true;
       console.log("\nSet DRY_RUN = false to deploy to devnet");
     } else {
       console.log("\n--- Deploying to devnet ---");
-      const signature = await connection.sendRawTransaction(
-        initCustomizePoolTx.serialize(),
-      );
-      await connection.confirmTransaction(signature, "confirmed");
+      const signature = await send(initCustomizePoolInstructions, wallet);
       console.log("Transaction signature:", signature);
       console.log(
         "Explorer:",
@@ -274,19 +319,18 @@ const DRY_RUN = true;
   } else {
     // Use createCustomPoolWithDynamicConfig if dynamic config is provided
     console.log("\nUsing createCustomPoolWithDynamicConfig...");
-    console.log("Dynamic Config:", POOL_CONFIG.dynamicConfig.toString());
+    console.log("Dynamic Config:", POOL_CONFIG.dynamicConfig);
 
-    const poolCreatorAuthority =
-      POOL_CONFIG.poolCreatorAuthority || wallet.publicKey;
+    const poolCreatorAuthority = POOL_CONFIG.poolCreatorAuthority || wallet;
 
     const {
-      tx: initPoolTx,
+      instructions: initPoolInstructions,
       pool,
       position,
     } = await cpAmm.createCustomPoolWithDynamicConfig({
-      payer: wallet.publicKey,
-      creator: wallet.publicKey,
-      positionNft: positionNft.publicKey,
+      payer: wallet,
+      creator: wallet,
+      positionNft,
       config: POOL_CONFIG.dynamicConfig,
       poolCreatorAuthority: poolCreatorAuthority,
       tokenAMint: POOL_CONFIG.tokenAMint,
@@ -307,20 +351,20 @@ const DRY_RUN = true;
       isLockLiquidity: POOL_CONFIG.isLockLiquidity,
     });
 
-    initPoolTx.recentBlockhash = (
-      await connection.getLatestBlockhash()
-    ).blockhash;
-    initPoolTx.feePayer = wallet.publicKey;
-    initPoolTx.partialSign(wallet);
-    initPoolTx.partialSign(positionNft);
-
-    console.log("\nPool Address:", pool.toString());
-    console.log("Position Address:", position.toString());
-    console.log("Position NFT:", positionNft.publicKey.toString());
+    console.log("\nPool Address:", pool);
+    console.log("Position Address:", position);
+    console.log("Position NFT:", positionNft.address);
 
     if (DRY_RUN) {
       console.log("\n--- DRY RUN: Simulating transaction ---");
-      const simulation = await connection.simulateTransaction(initPoolTx);
+      const simulation = await rpc
+        .simulateTransaction(
+          getBase64EncodedWireTransaction(
+            await sign(initPoolInstructions, wallet),
+          ),
+          { encoding: "base64" },
+        )
+        .send();
       console.log("Simulation result:", simulation.value.err || "Success");
       if (simulation.value.logs) {
         console.log("Logs:", simulation.value.logs.slice(-10).join("\n"));
@@ -328,10 +372,7 @@ const DRY_RUN = true;
       console.log("\nSet DRY_RUN = false to deploy to devnet");
     } else {
       console.log("\n--- Deploying to devnet ---");
-      const signature = await connection.sendRawTransaction(
-        initPoolTx.serialize(),
-      );
-      await connection.confirmTransaction(signature, "confirmed");
+      const signature = await send(initPoolInstructions, wallet);
       console.log("Transaction signature:", signature);
       console.log(
         "Explorer:",

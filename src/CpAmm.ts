@@ -188,6 +188,9 @@ import {
 const base58Decoder = getBase58Decoder();
 const base64Encoder = getBase64Encoder();
 
+// The RPC rejects a getMultipleAccounts request for more than 100 addresses.
+const MAX_MULTIPLE_ACCOUNTS = 100;
+
 type ProgramAccounts = {
   poolAuthority: Address;
   eventAuthority: Address;
@@ -248,10 +251,16 @@ export class CpAmm {
     discriminator: ReadonlyUint8Array,
     decoder: Decoder<T>,
   ): Promise<Array<T | null>> {
-    const accounts = await fetchEncodedAccounts(this.rpc, addresses);
-    return accounts.map((account) =>
-      decodeAccount(account, discriminator, decoder),
+    const batches: Address[][] = [];
+    for (let i = 0; i < addresses.length; i += MAX_MULTIPLE_ACCOUNTS) {
+      batches.push(addresses.slice(i, i + MAX_MULTIPLE_ACCOUNTS));
+    }
+    const accounts = await Promise.all(
+      batches.map((batch) => fetchEncodedAccounts(this.rpc, batch)),
     );
+    return accounts
+      .flat()
+      .map((account) => decodeAccount(account, discriminator, decoder));
   }
 
   private async fetchProgramAccounts<T>(

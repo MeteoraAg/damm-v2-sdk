@@ -41,6 +41,8 @@ type AccountFilter =
 type ProgramAccountsConfig = { filters?: AccountFilter[] };
 
 const METHOD_NOT_FOUND = -32601;
+const INVALID_PARAMS = -32602;
+const MAX_MULTIPLE_ACCOUNTS = 100;
 const TOKEN_ACCOUNT_OWNER_OFFSET = 32;
 
 const addressEncoder = getAddressEncoder();
@@ -89,17 +91,28 @@ function respond(svm: LiteSVM, request: JsonRpcRequest): JsonRpcResponse {
     id,
     result,
   });
+  const fail = (code: number, message: string): JsonRpcResponse => ({
+    jsonrpc: "2.0",
+    id,
+    error: { code, message },
+  });
 
   switch (method) {
     case "getAccountInfo":
       return ok({ context, value: readAccount(svm, params[0] as Address) });
-    case "getMultipleAccounts":
+    case "getMultipleAccounts": {
+      const addresses = params[0] as Address[];
+      if (addresses.length > MAX_MULTIPLE_ACCOUNTS) {
+        return fail(
+          INVALID_PARAMS,
+          `Too many inputs provided; max ${MAX_MULTIPLE_ACCOUNTS}`,
+        );
+      }
       return ok({
         context,
-        value: (params[0] as Address[]).map((address) =>
-          readAccount(svm, address),
-        ),
+        value: addresses.map((address) => readAccount(svm, address)),
       });
+    }
     case "getSlot":
       return ok(context.slot);
     case "getBlockTime":
@@ -137,14 +150,10 @@ function respond(svm: LiteSVM, request: JsonRpcRequest): JsonRpcResponse {
       });
     }
     default:
-      return {
-        jsonrpc: "2.0",
-        id,
-        error: {
-          code: METHOD_NOT_FOUND,
-          message: `LiteSVM RPC does not support method: ${method}`,
-        },
-      };
+      return fail(
+        METHOD_NOT_FOUND,
+        `LiteSVM RPC does not support method: ${method}`,
+      );
   }
 }
 

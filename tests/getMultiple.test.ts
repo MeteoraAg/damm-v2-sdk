@@ -115,6 +115,16 @@ describe("getMultipleConfigs / getMultiplePools / getMultiplePositions", () => {
     ).rejects.toThrow(`Position account: ${missing} not found`);
   });
 
+  it("reads more accounts than one request allows", async () => {
+    const many = Array.from({ length: 250 }, (_, index) => pools[index % 2]);
+
+    const states = await ammInstance.getMultiplePools(many);
+
+    expect(states.map((state) => state.tokenAMint)).toEqual(
+      many.map((_, index) => tokenAMints[index % 2]),
+    );
+  });
+
   it("returns an empty array for empty input", async () => {
     expect(await ammInstance.getMultipleConfigs([])).toEqual([]);
     expect(await ammInstance.getMultiplePools([])).toEqual([]);

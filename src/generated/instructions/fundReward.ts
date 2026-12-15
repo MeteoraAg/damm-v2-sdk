@@ -62,8 +62,7 @@ export type FundRewardInstruction<
   TAccountRewardMint extends string | AccountMeta<string> = string,
   TAccountFunderTokenAccount extends string | AccountMeta<string> = string,
   TAccountFunder extends string | AccountMeta<string> = string,
-  TAccountTokenProgram extends string | AccountMeta<string> =
-    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  TAccountTokenProgram extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -162,7 +161,7 @@ export type FundRewardInput<
   rewardMint: TAccountRewardMint;
   funderTokenAccount: TAccountFunderTokenAccount;
   funder: TAccountFunder;
-  tokenProgram?: TAccountTokenProgram;
+  tokenProgram: TAccountTokenProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   rewardIndex: FundRewardInstructionDataArgs["rewardIndex"];
@@ -281,12 +280,6 @@ export function getFundRewardInstruction<
 
   // Original args.
   const args = { ...input };
-
-  // Resolve default values.
-  if (!accounts.tokenProgram.value) {
-    accounts.tokenProgram.value =
-      "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
-  }
 
   return Object.freeze({
     accounts: [

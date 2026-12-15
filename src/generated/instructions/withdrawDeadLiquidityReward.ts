@@ -61,8 +61,7 @@ export type WithdrawDeadLiquidityRewardInstruction<
   TAccountRewardMint extends string | AccountMeta<string> = string,
   TAccountFunderTokenAccount extends string | AccountMeta<string> = string,
   TAccountFunder extends string | AccountMeta<string> = string,
-  TAccountTokenProgram extends string | AccountMeta<string> =
-    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  TAccountTokenProgram extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -162,7 +161,7 @@ export type WithdrawDeadLiquidityRewardInput<
   rewardMint: TAccountRewardMint;
   funderTokenAccount: TAccountFunderTokenAccount;
   funder: TAccountFunder;
-  tokenProgram?: TAccountTokenProgram;
+  tokenProgram: TAccountTokenProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   rewardIndex: WithdrawDeadLiquidityRewardInstructionDataArgs["rewardIndex"];
@@ -295,10 +294,6 @@ export function getWithdrawDeadLiquidityRewardInstruction<
   if (!accounts.poolAuthority.value) {
     accounts.poolAuthority.value =
       "HLnpSz9h2S4hiLQ43rnSD9XkcUThA7B8hQMKmDaiTLcC" as Address<"HLnpSz9h2S4hiLQ43rnSD9XkcUThA7B8hQMKmDaiTLcC">;
-  }
-  if (!accounts.tokenProgram.value) {
-    accounts.tokenProgram.value =
-      "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
   }
 
   return Object.freeze({

@@ -45,11 +45,13 @@ const codama = createFromRoot(rootNodeFromAnchorWithoutDefaultVisitor(idl));
 codama.update(extractPdasVisitor());
 codama.update(deduplicateIdenticalDefinedTypesVisitor());
 codama.update(setFixedAccountSizesVisitor());
-codama.update(
-  setInstructionAccountDefaultValuesVisitor(
-    getCommonInstructionAccountDefaultRules(),
-  ),
+// Codama's common rules default `tokenProgram` to the SPL Token program. The
+// reward instructions take the reward mint's token program in that account,
+// so their builders take it from the caller.
+const accountDefaultRules = getCommonInstructionAccountDefaultRules().filter(
+  (rule) => !rule.account.test("tokenProgram"),
 );
+codama.update(setInstructionAccountDefaultValuesVisitor(accountDefaultRules));
 codama.update(transformU8ArraysToBytesVisitor());
 
 await codama.accept(

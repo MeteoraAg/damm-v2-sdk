@@ -8,6 +8,7 @@ import {
   type Address,
   type Base58EncodedBytes,
   type Base64EncodedBytes,
+  type EncodedAccount,
   type Instruction,
   type TransactionSigner,
 } from "@solana/kit";
@@ -18,6 +19,7 @@ import {
   getCreateAssociatedTokenIdempotentInstruction,
   getMintDecoder,
   getMintSize,
+  getMultisigSize,
   getSyncNativeInstructionDataEncoder,
   getTokenDecoder,
   getTokenSize,
@@ -52,6 +54,26 @@ const DELEGATE_SOME = base58Decoder.decode(
   Uint8Array.of(1, 0, 0, 0),
 ) as Base58EncodedBytes;
 
+const ACCOUNT_TYPE_MINT = 1;
+
+// A mint is the base layout alone or, with Token 2022 extensions, the base
+// layout padded to the size of a token account, then the account type.
+function isMint(account: EncodedAccount): boolean {
+  const { data, programAddress } = account;
+  if (
+    programAddress !== TOKEN_PROGRAM_ADDRESS &&
+    programAddress !== TOKEN_2022_PROGRAM_ADDRESS
+  ) {
+    return false;
+  }
+  return (
+    data.length === getMintSize() ||
+    (data.length > getTokenSize() &&
+      data.length !== getMultisigSize() &&
+      data[getTokenSize()] === ACCOUNT_TYPE_MINT)
+  );
+}
+
 /**
  * Gets the token program
  * @param flag - The flag
@@ -73,6 +95,9 @@ export const getTokenDecimals = async (
 ): Promise<number> => {
   const account = await fetchEncodedAccount(rpc, mint);
   assertAccountExists(account);
+  if (!isMint(account)) {
+    throw new Error(`Account ${mint} is not a token mint`);
+  }
   return getMintDecoder().decode(account.data.subarray(0, getMintSize()))
     .decimals;
 };

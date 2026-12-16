@@ -16,7 +16,6 @@ import {
   TransactionInstruction,
   SystemProgram,
   AccountMeta,
-  SYSVAR_INSTRUCTIONS_PUBKEY,
 } from "@solana/web3.js";
 import {
   AddLiquidityParams,
@@ -59,7 +58,6 @@ import {
   Rounding,
   SetupFeeClaimAccountsParams,
   SwapParams,
-  TradeDirection,
   TxBuilder,
   UpdateRewardDurationParams,
   UpdateRewardFunderParams,
@@ -88,6 +86,7 @@ import {
   derivePositionAddress,
   derivePositionNftAccount,
   deriveRewardVaultAddress,
+  deriveAccessRegistryTokenBadgeAddress,
   deriveTokenBadgeAddress,
   deriveTokenVaultAddress,
 } from "./pda";
@@ -105,7 +104,6 @@ import {
   isVestingComplete,
   getAllPositionNftAccountByDelegate,
   getAllPositionNftAccountByOwner,
-  getCurrentPoint,
   offsetBasedFilter,
   decodePodAlignedFeeRateLimiter,
   decodePodAlignedFeeTimeScheduler,
@@ -131,7 +129,6 @@ import {
   getAmountBFromLiquidityDelta,
   getLiquidityDeltaFromAmountA,
   getLiquidityDeltaFromAmountB,
-  isRateLimiterApplied,
   swapQuoteExactInput,
   swapQuoteExactOutput,
   swapQuotePartialInput,
@@ -211,27 +208,47 @@ export class CpAmm {
   }
 
   /**
-   * Derives token badge account metadata
+   * Finds the token badge of each mint: its access-registry badge, else its legacy cp-amm badge, else null.
+   * @param tokenMints - Public keys of the token mints
+   * @returns The token badge of each mint, in the same order
+   */
+  private async findTokenBadges(
+    tokenMints: PublicKey[],
+  ): Promise<Array<PublicKey | null>> {
+    const tokenBadges = tokenMints.flatMap((tokenMint) => [
+      deriveAccessRegistryTokenBadgeAddress(tokenMint),
+      deriveTokenBadgeAddress(tokenMint),
+    ]);
+    const accounts =
+      await this._program.provider.connection.getMultipleAccountsInfo(
+        tokenBadges,
+      );
+    return tokenMints.map((_, i) => {
+      if (accounts[2 * i]) return tokenBadges[2 * i];
+      if (accounts[2 * i + 1]) return tokenBadges[2 * i + 1];
+      return null;
+    });
+  }
+
+  /**
+   * Gets the token badge accounts for pool creation
    * @param tokenAMint - Public key of token A mint
    * @param tokenBMint - Public key of token B mint
-   * @returns Array of account metadata for token badges
+   * @returns The token A and token B badge account metadata, or none when neither mint has a badge
    */
-  private getTokenBadgeAccounts(
+  private async getTokenBadgeAccounts(
     tokenAMint: PublicKey,
     tokenBMint: PublicKey,
-  ): AccountMeta[] {
-    return [
-      {
-        pubkey: deriveTokenBadgeAddress(tokenAMint),
-        isWritable: false,
-        isSigner: false,
-      },
-      {
-        pubkey: deriveTokenBadgeAddress(tokenBMint),
-        isWritable: false,
-        isSigner: false,
-      },
-    ];
+  ): Promise<AccountMeta[]> {
+    const tokenBadges = await this.findTokenBadges([tokenAMint, tokenBMint]);
+    if (tokenBadges.every((tokenBadge) => !tokenBadge)) {
+      return [];
+    }
+    return tokenBadges.map((tokenBadge) => ({
+      pubkey: tokenBadge ?? CP_AMM_PROGRAM_ID,
+      isSigner: false,
+      isWritable: false,
+    }));
   }
 
   /**
@@ -676,7 +693,7 @@ export class CpAmm {
 
       preInstructions.push(...wrapSOLIx);
     }
-    const tokenBadgeAccounts = this.getTokenBadgeAccounts(
+    const tokenBadgeAccounts = await this.getTokenBadgeAccounts(
       tokenAMint,
       tokenBMint,
     );
@@ -2730,10 +2747,6 @@ export class CpAmm {
       ? [tokenAProgram, tokenBProgram]
       : [tokenBProgram, tokenAProgram];
 
-    const tradeDirection = inputTokenMint.equals(tokenAMint)
-      ? TradeDirection.AtoB
-      : TradeDirection.BtoA;
-
     const {
       tokenAAta: inputTokenAccount,
       tokenBAta: outputTokenAccount,
@@ -2768,45 +2781,6 @@ export class CpAmm {
       closeWrappedSOLIx && postInstructions.push(closeWrappedSOLIx);
     }
 
-    let { poolState } = params;
-    poolState = poolState ?? (await this.fetchPoolState(pool));
-
-    const data = Buffer.from(poolState.poolFees.baseFee.baseFeeInfo.data);
-    const modeIndex = data.readUInt8(8); // offset 8 for poolFees pod format
-    const baseFeeMode = modeIndex as BaseFeeMode;
-
-    // check if rate limiter is applied
-    let rateLimiterApplied = false;
-    if (baseFeeMode === BaseFeeMode.RateLimiter) {
-      const currentPoint = await getCurrentPoint(
-        this._program.provider.connection,
-        poolState.activationType,
-      );
-
-      const rateLimiterPoolFees = decodePodAlignedFeeRateLimiter(data);
-
-      rateLimiterApplied = isRateLimiterApplied(
-        rateLimiterPoolFees.referenceAmount,
-        rateLimiterPoolFees.maxLimiterDuration,
-        rateLimiterPoolFees.maxFeeBps,
-        rateLimiterPoolFees.feeIncrementBps,
-        currentPoint,
-        poolState.activationPoint,
-        tradeDirection,
-      );
-    }
-
-    // add remaining accounts if rate limiter is applied
-    const remainingAccounts = rateLimiterApplied
-      ? [
-          {
-            isSigner: false,
-            isWritable: false,
-            pubkey: SYSVAR_INSTRUCTIONS_PUBKEY,
-          },
-        ]
-      : [];
-
     return await this._program.methods
       .swap({
         amountIn,
@@ -2826,7 +2800,6 @@ export class CpAmm {
         tokenBProgram,
         referralTokenAccount,
       })
-      .remainingAccounts(remainingAccounts)
       .preInstructions(preInstructions)
       .postInstructions(postInstructions)
       .transaction();
@@ -2864,10 +2837,6 @@ export class CpAmm {
     )
       ? [tokenAProgram, tokenBProgram]
       : [tokenBProgram, tokenAProgram];
-
-    const tradeDirection = inputTokenMint.equals(tokenAMint)
-      ? TradeDirection.AtoB
-      : TradeDirection.BtoA;
 
     const {
       tokenAAta: inputTokenAccount,
@@ -2918,45 +2887,6 @@ export class CpAmm {
       closeWrappedSOLIx && postInstructions.push(closeWrappedSOLIx);
     }
 
-    let { poolState } = params;
-    poolState = poolState ?? (await this.fetchPoolState(pool));
-
-    const data = Buffer.from(poolState.poolFees.baseFee.baseFeeInfo.data);
-    const modeIndex = data.readUInt8(8); // offset 8 for poolFees pod format
-    const baseFeeMode = modeIndex as BaseFeeMode;
-
-    // check if rate limiter is applied
-    let rateLimiterApplied = false;
-    if (baseFeeMode === BaseFeeMode.RateLimiter) {
-      const currentPoint = await getCurrentPoint(
-        this._program.provider.connection,
-        poolState.activationType,
-      );
-
-      const rateLimiterPoolFees = decodePodAlignedFeeRateLimiter(data);
-
-      rateLimiterApplied = isRateLimiterApplied(
-        rateLimiterPoolFees.referenceAmount,
-        rateLimiterPoolFees.maxLimiterDuration,
-        rateLimiterPoolFees.maxFeeBps,
-        rateLimiterPoolFees.feeIncrementBps,
-        currentPoint,
-        poolState.activationPoint,
-        tradeDirection,
-      );
-    }
-
-    // add remaining accounts if rate limiter is applied
-    const remainingAccounts = rateLimiterApplied
-      ? [
-          {
-            isSigner: false,
-            isWritable: false,
-            pubkey: SYSVAR_INSTRUCTIONS_PUBKEY,
-          },
-        ]
-      : [];
-
     return await this._program.methods
       .swap2({
         amount0,
@@ -2977,7 +2907,6 @@ export class CpAmm {
         tokenBProgram,
         referralTokenAccount,
       })
-      .remainingAccounts(remainingAccounts)
       .preInstructions(preInstructions)
       .postInstructions(postInstructions)
       .transaction();
@@ -3451,28 +3380,19 @@ export class CpAmm {
     } = params;
 
     const rewardVault = deriveRewardVaultAddress(pool, rewardIndex);
-    const tokenBadge = deriveTokenBadgeAddress(rewardMint);
     const operator = deriveOperatorAddress(creator);
     const remainingAccounts: AccountMeta[] = [];
 
-    const [tokenBadgeInfo, operatorInfo] = await Promise.all([
-      this._program.provider.connection.getAccountInfo(tokenBadge),
+    const [[tokenBadge], operatorInfo] = await Promise.all([
+      this.findTokenBadges([rewardMint]),
       this._program.provider.connection.getAccountInfo(operator),
     ]);
 
-    if (tokenBadgeInfo) {
-      remainingAccounts.push({
-        pubkey: tokenBadge,
-        isSigner: false,
-        isWritable: false,
-      });
-    } else {
-      remainingAccounts.push({
-        pubkey: CP_AMM_PROGRAM_ID,
-        isSigner: false,
-        isWritable: false,
-      });
-    }
+    remainingAccounts.push({
+      pubkey: tokenBadge ?? CP_AMM_PROGRAM_ID,
+      isSigner: false,
+      isWritable: false,
+    });
 
     if (operatorInfo) {
       remainingAccounts.push({

@@ -25,7 +25,7 @@ export enum BaseFeeMode {
   FeeTimeSchedulerLinear,
   // fee = cliff_fee_numerator * (1-reduction_factor/BASIS_POINT_MAX)^passed_period
   FeeTimeSchedulerExponential,
-  // Deprecated. Existing pools are still supported for swaps and quotes.
+  // Deprecated. Existing pools charge cliff_fee_numerator as a flat base fee.
   // New configs and new pools cannot use RateLimiter.
   RateLimiter,
   // fee = cliff_fee_numerator - passed_period * reduction_factor
@@ -544,7 +544,6 @@ export type SwapParams = {
   tokenBProgram: PublicKey;
   referralTokenAccount: PublicKey | null;
   receiver?: PublicKey;
-  poolState?: PoolState;
 };
 
 export type Swap2Params = {
@@ -560,7 +559,6 @@ export type Swap2Params = {
   tokenBProgram: PublicKey;
   referralTokenAccount: PublicKey | null;
   receiver?: PublicKey;
-  poolState?: PoolState;
 } & (
   | {
       swapMode: SwapMode.ExactIn;

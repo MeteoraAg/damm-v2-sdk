@@ -101,10 +101,6 @@ export function getSwapResultFromExactInput(
   const liquidityHandler = getLiquidityHandler(poolState);
   const maxFeeNumerator = getMaxFeeNumerator(poolState.feeVersion);
 
-  // We can compute the trade_fee_numerator here. Instead of separately for amount_in, and amount_out.
-  // This is because FeeRateLimiter (fee rate scale based on amount) only applied when fee_mode.fees_on_input
-  // (a.k.a TradeDirection::QuoteToBase + CollectFeeMode::QuoteToken)
-  // For the rest of the time, the fee rate is not dependent on amount.
   const tradeFeeNumerator = getTotalTradingFeeFromIncludedFeeAmount(
     poolState.poolFees,
     currentPoint,

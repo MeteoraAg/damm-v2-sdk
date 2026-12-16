@@ -1,9 +1,13 @@
+import BN from "bn.js";
 import { describe, expect, it } from "vitest";
 import {
   ActivationType,
   BaseFeeMode,
   CollectFeeMode,
   DeprecatedBaseFeeModeError,
+  TradeDirection,
+  bpsToFeeNumerator,
+  getBaseFeeHandlerFromBorshData,
   getBaseFeeParams,
   getRateLimiterParams,
   validatePoolFees,
@@ -88,5 +92,49 @@ describe("Deprecated BaseFeeMode.RateLimiter", () => {
         ActivationType.Timestamp,
       ),
     ).not.toThrow();
+  });
+
+  it("existing RateLimiter pools charge the cliff fee numerator", () => {
+    const baseFee = getRateLimiterParams(
+      100,
+      10,
+      1,
+      10,
+      5000,
+      9,
+      ActivationType.Timestamp,
+    );
+    const handler = getBaseFeeHandlerFromBorshData(baseFee.data);
+    const cliffFeeNumerator = bpsToFeeNumerator(100);
+    const currentPoint = new BN(1);
+    const activationPoint = new BN(0);
+    const amount = new BN("1000000000000000");
+
+    expect(
+      handler
+        .getBaseFeeNumeratorFromIncludedFeeAmount(
+          currentPoint,
+          activationPoint,
+          TradeDirection.BtoA,
+          amount,
+          new BN(0),
+          new BN(0),
+        )
+        .eq(cliffFeeNumerator),
+    ).toBe(true);
+    expect(
+      handler
+        .getBaseFeeNumeratorFromExcludedFeeAmount(
+          currentPoint,
+          activationPoint,
+          TradeDirection.BtoA,
+          amount,
+          new BN(0),
+          new BN(0),
+        )
+        .eq(cliffFeeNumerator),
+    ).toBe(true);
+    expect(handler.getMaxFeeNumerator().eq(cliffFeeNumerator)).toBe(true);
+    expect(handler.validateBaseFeeIsStatic(new BN(1), new BN(0))).toBe(true);
   });
 });

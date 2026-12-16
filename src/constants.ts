@@ -5,6 +5,10 @@ export const CP_AMM_PROGRAM_ID = new PublicKey(
   "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
 );
 
+export const ACCESS_REGISTRY_PROGRAM_ID = new PublicKey(
+  "regUFehW9oycnaV2auYyfqyYjKG1W1uLNT7rtUeemQr",
+);
+
 export const LIQUIDITY_SCALE = 128;
 export const TOTAL_REWARD_SCALE = 192;
 export const SCALE_OFFSET = 64;

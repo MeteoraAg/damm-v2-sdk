@@ -7,13 +7,6 @@ import {
   BaseFeeHandler,
 } from "../../../types";
 import {
-  getFeeNumeratorFromIncludedFeeAmount,
-  getFeeNumeratorFromExcludedFeeAmount,
-  isRateLimiterApplied,
-  getRateLimiterMaxBaseFeeNumerator,
-  getRateLimiterMinBaseFeeNumerator,
-} from "./rateLimiter";
-import {
   getFeeTimeBaseFeeNumerator,
   getFeeTimeMinBaseFeeNumerator,
 } from "./feeTimeScheduler";
@@ -27,7 +20,6 @@ import {
   validateFeeMarketCapScheduler,
   validateFeeTimeSchedulerBaseFeeIsStatic,
   validateFeeMarketCapBaseFeeIsStatic,
-  validateFeeRateLimiterBaseFeeIsStatic,
   decodePodAlignedFeeRateLimiter,
   decodePodAlignedFeeTimeScheduler,
   decodePodAlignedFeeMarketCapScheduler,
@@ -35,11 +27,10 @@ import {
   decodeFeeRateLimiterParams,
   decodeFeeMarketCapSchedulerParams,
 } from "../../../helpers";
-import { U64_MAX } from "../../../constants";
 import { InvalidBaseFeeModeError } from "../../../errors";
 
 /**
- * Fee Rate Limiter class
+ * Fee Rate Limiter class. Existing pools charge cliffFeeNumerator as a flat base fee.
  */
 export class FeeRateLimiter implements BaseFeeHandler {
   constructor(
@@ -51,107 +42,45 @@ export class FeeRateLimiter implements BaseFeeHandler {
   ) {}
 
   validate(
-    collectFeeMode: CollectFeeMode,
-    activationType: ActivationType,
+    _collectFeeMode: CollectFeeMode,
+    _activationType: ActivationType,
     feeVersion: number,
   ): boolean {
-    return validateFeeRateLimiter(
-      this.cliffFeeNumerator,
-      this.feeIncrementBps,
-      this.maxFeeBps,
-      this.maxLimiterDuration,
-      this.referenceAmount,
-      collectFeeMode,
-      activationType,
-      feeVersion,
-    );
+    return validateFeeRateLimiter(this.cliffFeeNumerator, feeVersion);
   }
 
   getBaseFeeNumeratorFromIncludedFeeAmount(
-    currentPoint: BN,
-    activationPoint: BN,
-    tradeDirection: TradeDirection,
-    includedFeeAmount: BN,
+    _currentPoint: BN,
+    _activationPoint: BN,
+    _tradeDirection: TradeDirection,
+    _includedFeeAmount: BN,
     _initSqrtPrice: BN,
     _currentSqrtPrice: BN,
   ): BN {
-    if (
-      isRateLimiterApplied(
-        this.referenceAmount,
-        this.maxLimiterDuration,
-        this.maxFeeBps,
-        this.feeIncrementBps,
-        currentPoint,
-        activationPoint,
-        tradeDirection,
-      )
-    ) {
-      return getFeeNumeratorFromIncludedFeeAmount(
-        includedFeeAmount,
-        this.referenceAmount,
-        this.cliffFeeNumerator,
-        this.maxFeeBps,
-        this.feeIncrementBps,
-      );
-    } else {
-      return this.cliffFeeNumerator;
-    }
+    return this.cliffFeeNumerator;
   }
 
   getBaseFeeNumeratorFromExcludedFeeAmount(
-    currentPoint: BN,
-    activationPoint: BN,
-    tradeDirection: TradeDirection,
-    excludedFeeAmount: BN,
+    _currentPoint: BN,
+    _activationPoint: BN,
+    _tradeDirection: TradeDirection,
+    _excludedFeeAmount: BN,
     _initSqrtPrice: BN,
     _currentSqrtPrice: BN,
   ): BN {
-    if (
-      isRateLimiterApplied(
-        this.referenceAmount,
-        this.maxLimiterDuration,
-        this.maxFeeBps,
-        this.feeIncrementBps,
-        currentPoint,
-        activationPoint,
-        tradeDirection,
-      )
-    ) {
-      return getFeeNumeratorFromExcludedFeeAmount(
-        excludedFeeAmount,
-        this.referenceAmount,
-        this.cliffFeeNumerator,
-        this.maxFeeBps,
-        this.feeIncrementBps,
-      );
-    } else {
-      return this.cliffFeeNumerator;
-    }
+    return this.cliffFeeNumerator;
   }
 
-  validateBaseFeeIsStatic(currentPoint: BN, activationPoint: BN): boolean {
-    return validateFeeRateLimiterBaseFeeIsStatic(
-      currentPoint,
-      activationPoint,
-      this.maxLimiterDuration,
-      this.referenceAmount,
-      this.maxFeeBps,
-      this.feeIncrementBps,
-    );
+  validateBaseFeeIsStatic(_currentPoint: BN, _activationPoint: BN): boolean {
+    return true;
   }
 
   getMinFeeNumerator(): BN {
-    return getRateLimiterMinBaseFeeNumerator(this.cliffFeeNumerator);
+    return this.cliffFeeNumerator;
   }
 
   getMaxFeeNumerator(): BN {
-    return getRateLimiterMaxBaseFeeNumerator(
-      U64_MAX,
-      this.referenceAmount,
-      this.cliffFeeNumerator,
-      this.maxFeeBps,
-      this.feeIncrementBps,
-    );
+    return this.cliffFeeNumerator;
   }
 }
 

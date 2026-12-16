@@ -8,7 +8,7 @@ export type CpAmm = {
   address: "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG";
   metadata: {
     name: "cpAmm";
-    version: "0.2.5";
+    version: "0.2.6";
     spec: "0.1.0";
     description: "Created with Anchor";
   };
@@ -325,12 +325,7 @@ export type CpAmm = {
         {
           name: "rentReceiver";
           writable: true;
-        },
-        {
-          name: "eventAuthority";
-        },
-        {
-          name: "program";
+          address: "3YyYuJDv6nxq94DLioHnh6dizBDy5vjhnbipUTNU4z6r";
         },
       ];
       args: [];
@@ -341,7 +336,7 @@ export type CpAmm = {
       accounts: [
         {
           name: "positionNftMint";
-          docs: ["positionNftMint"];
+          docs: ["position_nft_mint"];
           writable: true;
         },
         {
@@ -534,7 +529,6 @@ export type CpAmm = {
     },
     {
       name: "createOperatorAccount";
-      docs: ["ADMIN FUNCTIONS /////"];
       discriminator: [221, 64, 246, 149, 240, 153, 229, 163];
       accounts: [
         {
@@ -569,12 +563,6 @@ export type CpAmm = {
           name: "systemProgram";
           address: "11111111111111111111111111111111";
         },
-        {
-          name: "eventAuthority";
-        },
-        {
-          name: "program";
-        },
       ];
       args: [
         {
@@ -592,7 +580,7 @@ export type CpAmm = {
         },
         {
           name: "positionNftMint";
-          docs: ["positionNftMint"];
+          docs: ["position_nft_mint"];
           writable: true;
           signer: true;
         },
@@ -758,33 +746,6 @@ export type CpAmm = {
       ];
     },
     {
-      name: "fixConfigFeeParams";
-      discriminator: [38, 30, 216, 81, 250, 177, 243, 254];
-      accounts: [
-        {
-          name: "config";
-          writable: true;
-        },
-        {
-          name: "operator";
-        },
-        {
-          name: "signer";
-          signer: true;
-        },
-      ];
-      args: [
-        {
-          name: "params";
-          type: {
-            defined: {
-              name: "baseFeeParameters";
-            };
-          };
-        },
-      ];
-    },
-    {
       name: "fixPoolFeeParams";
       discriminator: [132, 98, 81, 196, 44, 58, 120, 193];
       accounts: [
@@ -810,24 +771,6 @@ export type CpAmm = {
           };
         },
       ];
-    },
-    {
-      name: "fixPoolLayoutVersion";
-      discriminator: [166, 158, 69, 35, 81, 167, 200, 215];
-      accounts: [
-        {
-          name: "pool";
-          writable: true;
-        },
-        {
-          name: "operator";
-        },
-        {
-          name: "signer";
-          signer: true;
-        },
-      ];
-      args: [];
     },
     {
       name: "fundReward";
@@ -886,7 +829,7 @@ export type CpAmm = {
         },
         {
           name: "positionNftMint";
-          docs: ["positionNftMint"];
+          docs: ["position_nft_mint"];
           writable: true;
           signer: true;
         },
@@ -1058,7 +1001,6 @@ export type CpAmm = {
     },
     {
       name: "initializePool";
-      docs: ["USER FUNCTIONS ////"];
       discriminator: [95, 180, 10, 172, 84, 174, 232, 40];
       accounts: [
         {
@@ -1066,7 +1008,7 @@ export type CpAmm = {
         },
         {
           name: "positionNftMint";
-          docs: ["positionNftMint"];
+          docs: ["position_nft_mint"];
           writable: true;
           signer: true;
         },
@@ -1249,7 +1191,7 @@ export type CpAmm = {
         },
         {
           name: "positionNftMint";
-          docs: ["positionNftMint"];
+          docs: ["position_nft_mint"];
           writable: true;
           signer: true;
         },
@@ -1660,6 +1602,7 @@ export type CpAmm = {
         },
         {
           name: "owner";
+          writable: true;
         },
       ];
       args: [];
@@ -2338,6 +2281,30 @@ export type CpAmm = {
         },
       ];
     },
+    {
+      name: "zeroPoolRateLimiter";
+      discriminator: [69, 163, 193, 4, 144, 2, 9, 89];
+      accounts: [
+        {
+          name: "pool";
+          writable: true;
+        },
+        {
+          name: "operator";
+        },
+        {
+          name: "signer";
+          signer: true;
+        },
+        {
+          name: "eventAuthority";
+        },
+        {
+          name: "program";
+        },
+      ];
+      args: [];
+    },
   ];
   accounts: [
     {
@@ -2477,6 +2444,10 @@ export type CpAmm = {
     {
       name: "evtWithdrawIneligibleReward";
       discriminator: [248, 215, 184, 78, 31, 180, 179, 168];
+    },
+    {
+      name: "evtZeroPoolRateLimiter";
+      discriminator: [19, 210, 17, 159, 144, 146, 94, 207];
     },
   ];
   errors: [
@@ -2845,6 +2816,16 @@ export type CpAmm = {
       name: "invalidConfigPermission";
       msg: "Invalid config permission";
     },
+    {
+      code: 6073;
+      name: "invalidRentReceiver";
+      msg: "Rent receiver must be an admin";
+    },
+    {
+      code: 6074;
+      name: "deprecatedEndpoint";
+      msg: "Deprecated endpoint";
+    },
   ];
   types: [
     {
@@ -2961,17 +2942,9 @@ export type CpAmm = {
     {
       name: "borshFeeRateLimiter";
       docs: [
-        "we denote reference_amount = x0, cliff_fee_numerator = c, fee_increment = i",
-        "if input_amount <= x0, then fee = input_amount * c",
-        "",
-        "if input_amount > x0, then input_amount = x0 + (a * x0 + b)",
-        "if a < max_index",
-        "then fee = x0 * c + x0 * (c + i) + .... + x0 * (c + i*a) + b * (c + i * (a+1))",
-        "then fee = x0 * (c + c*a + i*a*(a+1)/2) + b * (c + i * (a+1))",
-        "",
-        "if a >= max_index",
-        "if a = max_index + d, input_amount = x0 + max_index * x0 + (d * x0 + b)",
-        "then fee = x0 * (c + c*max_index + i*max_index*(max_index+1)/2) + (d * x0 + b) * MAX_FEE",
+        "Deprecated. New configs and pools can no longer use BaseFeeMode::RateLimiter.",
+        "Existing pools always charge cliff_fee_numerator as a flat base fee.",
+        "The struct is kept so that existing pool and config accounts still deserialize.",
       ];
       type: {
         kind: "struct";
@@ -4208,6 +4181,22 @@ export type CpAmm = {
       };
     },
     {
+      name: "evtZeroPoolRateLimiter";
+      type: {
+        kind: "struct";
+        fields: [
+          {
+            name: "pool";
+            type: "pubkey";
+          },
+          {
+            name: "operator";
+            type: "pubkey";
+          },
+        ];
+      };
+    },
+    {
       name: "initializeCustomizablePoolParameters";
       type: {
         kind: "struct";
@@ -4820,7 +4809,7 @@ export type CpAmm = {
       name: "poolFeesStruct";
       docs: [
         "Information regarding fee charges",
-        "trading_fee = amount * trade_fee_numerator / denominator",
+        "trading_fee = amount * trading_fee_numerator / denominator",
         "protocol_fee = trading_fee * protocol_fee_percentage / 100",
         "referral_fee = protocol_fee * referral_percentage / 100",
       ];

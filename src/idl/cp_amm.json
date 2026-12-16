@@ -2,7 +2,7 @@
   "address": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
   "metadata": {
     "name": "cp_amm",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "spec": "0.1.0",
     "description": "Created with Anchor"
   },
@@ -448,13 +448,8 @@
         },
         {
           "name": "rent_receiver",
-          "writable": true
-        },
-        {
-          "name": "event_authority"
-        },
-        {
-          "name": "program"
+          "writable": true,
+          "address": "3YyYuJDv6nxq94DLioHnh6dizBDy5vjhnbipUTNU4z6r"
         }
       ],
       "args": []
@@ -718,9 +713,6 @@
     },
     {
       "name": "create_operator_account",
-      "docs": [
-        "ADMIN FUNCTIONS /////"
-      ],
       "discriminator": [
         221,
         64,
@@ -772,12 +764,6 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
-        },
-        {
-          "name": "event_authority"
-        },
-        {
-          "name": "program"
         }
       ],
       "args": [
@@ -1016,42 +1002,6 @@
       ]
     },
     {
-      "name": "fix_config_fee_params",
-      "discriminator": [
-        38,
-        30,
-        216,
-        81,
-        250,
-        177,
-        243,
-        254
-      ],
-      "accounts": [
-        {
-          "name": "config",
-          "writable": true
-        },
-        {
-          "name": "operator"
-        },
-        {
-          "name": "signer",
-          "signer": true
-        }
-      ],
-      "args": [
-        {
-          "name": "params",
-          "type": {
-            "defined": {
-              "name": "BaseFeeParameters"
-            }
-          }
-        }
-      ]
-    },
-    {
       "name": "fix_pool_fee_params",
       "discriminator": [
         132,
@@ -1086,33 +1036,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "fix_pool_layout_version",
-      "discriminator": [
-        166,
-        158,
-        69,
-        35,
-        81,
-        167,
-        200,
-        215
-      ],
-      "accounts": [
-        {
-          "name": "pool",
-          "writable": true
-        },
-        {
-          "name": "operator"
-        },
-        {
-          "name": "signer",
-          "signer": true
-        }
-      ],
-      "args": []
     },
     {
       "name": "fund_reward",
@@ -1418,9 +1341,6 @@
     },
     {
       "name": "initialize_pool",
-      "docs": [
-        "USER FUNCTIONS ////"
-      ],
       "discriminator": [
         95,
         180,
@@ -2226,7 +2146,8 @@
           ]
         },
         {
-          "name": "owner"
+          "name": "owner",
+          "writable": true
         }
       ],
       "args": []
@@ -3165,6 +3086,39 @@
           "type": "u8"
         }
       ]
+    },
+    {
+      "name": "zero_pool_rate_limiter",
+      "discriminator": [
+        69,
+        163,
+        193,
+        4,
+        144,
+        2,
+        9,
+        89
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "operator"
+        },
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
     }
   ],
   "accounts": [
@@ -3611,6 +3565,19 @@
         179,
         168
       ]
+    },
+    {
+      "name": "EvtZeroPoolRateLimiter",
+      "discriminator": [
+        19,
+        210,
+        17,
+        159,
+        144,
+        146,
+        94,
+        207
+      ]
     }
   ],
   "errors": [
@@ -3978,6 +3945,16 @@
       "code": 6072,
       "name": "InvalidConfigPermission",
       "msg": "Invalid config permission"
+    },
+    {
+      "code": 6073,
+      "name": "InvalidRentReceiver",
+      "msg": "Rent receiver must be an admin"
+    },
+    {
+      "code": 6074,
+      "name": "DeprecatedEndpoint",
+      "msg": "Deprecated endpoint"
     }
   ],
   "types": [
@@ -4107,17 +4084,9 @@
     {
       "name": "BorshFeeRateLimiter",
       "docs": [
-        "we denote reference_amount = x0, cliff_fee_numerator = c, fee_increment = i",
-        "if input_amount <= x0, then fee = input_amount * c",
-        "",
-        "if input_amount > x0, then input_amount = x0 + (a * x0 + b)",
-        "if a < max_index",
-        "then fee = x0 * c + x0 * (c + i) + .... + x0 * (c + i*a) + b * (c + i * (a+1))",
-        "then fee = x0 * (c + c*a + i*a*(a+1)/2) + b * (c + i * (a+1))",
-        "",
-        "if a >= max_index",
-        "if a = max_index + d, input_amount = x0 + max_index * x0 + (d * x0 + b)",
-        "then fee = x0 * (c + c*max_index + i*max_index*(max_index+1)/2) + (d * x0 + b) * MAX_FEE"
+        "Deprecated. New configs and pools can no longer use BaseFeeMode::RateLimiter.",
+        "Existing pools always charge cliff_fee_numerator as a flat base fee.",
+        "The struct is kept so that existing pool and config accounts still deserialize."
       ],
       "type": {
         "kind": "struct",
@@ -5403,6 +5372,22 @@
       }
     },
     {
+      "name": "EvtZeroPoolRateLimiter",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pool",
+            "type": "pubkey"
+          },
+          {
+            "name": "operator",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
       "name": "InitializeCustomizablePoolParameters",
       "type": {
         "kind": "struct",
@@ -6138,7 +6123,7 @@
       "name": "PoolFeesStruct",
       "docs": [
         "Information regarding fee charges",
-        "trading_fee = amount * trade_fee_numerator / denominator",
+        "trading_fee = amount * trading_fee_numerator / denominator",
         "protocol_fee = trading_fee * protocol_fee_percentage / 100",
         "referral_fee = protocol_fee * referral_percentage / 100"
       ],

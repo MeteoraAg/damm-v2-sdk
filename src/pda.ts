@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { BN } from "@coral-xyz/anchor";
-import { CP_AMM_PROGRAM_ID } from "./constants";
+import { ACCESS_REGISTRY_PROGRAM_ID, CP_AMM_PROGRAM_ID } from "./constants";
 
 // Private function: Only use to derive pool account
 export function getFirstKey(key1: PublicKey, key2: PublicKey) {
@@ -98,6 +98,15 @@ export function deriveTokenBadgeAddress(tokenMint: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
     [Buffer.from("token_badge"), tokenMint.toBuffer()],
     CP_AMM_PROGRAM_ID,
+  )[0];
+}
+
+export function deriveAccessRegistryTokenBadgeAddress(
+  tokenMint: PublicKey,
+): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("token_badge"), tokenMint.toBuffer()],
+    ACCESS_REGISTRY_PROGRAM_ID,
   )[0];
 }
 

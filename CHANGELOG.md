@@ -17,6 +17,10 @@ All notable changes to this project will be documented in this file.
 
 - `ACCESS_REGISTRY_PROGRAM_ID` and `deriveAccessRegistryTokenBadgeAddress` for access-registry token badges.
 
+### Fixed
+
+- `updateRewardDuration` and `updateRewardFunder` pass the signer's operator account when it exists, so operators can update rewards the pool creator cannot edit (`rewardIndex` = 1).
+
 ## damm_v2_sdk [1.5.1]
 
 ### Changed

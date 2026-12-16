@@ -2032,6 +2032,7 @@ const updateRewardDurationTx = await cpAmm.updateRewardDuration({
 - Only the pool creator or admin can update the duration of a reward
 - The new duration must be greater than the current duration
 - The signer must be the pool creator or admin depending on the `rewardIndex`
+- When the signer has an operator account, the SDK passes it, so an operator with the `UpdateRewardDuration` permission can update `rewardIndex` = 1
 
 ---
 
@@ -2076,6 +2077,7 @@ const updateRewardFunderTx = await cpAmm.updateRewardFunder({
 - Only the pool creator can update the funder of a reward
 - The new funder must be a valid public key
 - The signer must be the pool creator or admin depending on the `rewardIndex`
+- When the signer has an operator account, the SDK passes it, so an operator with the `UpdateRewardFunder` permission can update `rewardIndex` = 1
 
 ---
 

@@ -3469,6 +3469,18 @@ export class CpAmm {
     return new Transaction().add(initializeRewardTx).add(fundRewardTx);
   }
 
+  private async getOperatorRemainingAccounts(
+    signer: PublicKey,
+  ): Promise<AccountMeta[]> {
+    const operator = deriveOperatorAddress(signer);
+    const operatorInfo =
+      await this._program.provider.connection.getAccountInfo(operator);
+
+    return operatorInfo
+      ? [{ pubkey: operator, isSigner: false, isWritable: false }]
+      : [];
+  }
+
   /**
    * Builds a transaction to update reward duration.
    * @param {UpdateRewardDurationParams} params - Parameters including pool and new duration.
@@ -3485,6 +3497,7 @@ export class CpAmm {
         pool,
         signer,
       })
+      .remainingAccounts(await this.getOperatorRemainingAccounts(signer))
       .transaction();
   }
 
@@ -3503,6 +3516,7 @@ export class CpAmm {
         pool,
         signer,
       })
+      .remainingAccounts(await this.getOperatorRemainingAccounts(signer))
       .transaction();
   }
 

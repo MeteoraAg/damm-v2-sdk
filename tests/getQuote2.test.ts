@@ -1,11 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPool,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
@@ -24,11 +17,21 @@ import {
   PoolState,
   SwapMode,
 } from "../src";
-import { DECIMALS, U64_MAX } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  getPool,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+  U64_MAX,
+} from "./helpers";
 import { beforeEach, describe, it, expect } from "vitest";
 
 async function createPoolWithLiquidity(
-  context: ProgramTestContext,
+  svm: LiteSVM,
   ammInstance: CpAmm,
   payer: Keypair,
   tokenX: PublicKey,
@@ -88,16 +91,9 @@ async function createPoolWithLiquidity(
   };
 
   const createResult = await ammInstance.createCustomPool(params);
-  await executeTransaction(context.banksClient, createResult.tx, [
-    payer,
-    positionNft,
-  ]);
+  executeTransaction(svm, createResult.tx, [payer, positionNft]);
 
-  const poolState = await getPool(
-    context.banksClient,
-    ammInstance._program,
-    createResult.pool,
-  );
+  const poolState = getPool(svm, ammInstance._program, createResult.pool);
   const { liquidityDelta } = await ammInstance.getDepositQuote({
     inAmount: new BN(1000 * 10 ** DECIMALS),
     isTokenA: true,
@@ -128,7 +124,7 @@ async function createPoolWithLiquidity(
     tokenBProgram: getTokenProgram(poolState.tokenBFlag),
   };
   const addLiquidityTx = await ammInstance.addLiquidity(addLiquidityParams);
-  await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+  executeTransaction(svm, addLiquidityTx, [payer]);
 
   return {
     pool: createResult.pool,
@@ -139,26 +135,22 @@ async function createPoolWithLiquidity(
 
 describe("getQuote2", () => {
   describe("Concentrated liquidity pool (BothToken)", () => {
-    let context: ProgramTestContext;
+    let svm: LiteSVM;
     let payer: Keypair;
     let ammInstance: CpAmm;
     let pool: PublicKey;
     let poolState: PoolState;
 
     beforeEach(async () => {
-      context = await startTest();
-      const prepareContext = await setupTestContext(
-        context.banksClient,
-        context.payer,
-        false,
-      );
+      svm = initializeSVM();
+      const root = createAndFundWallet(svm);
+      const prepareContext = setupTestContext(svm, root, false);
 
       payer = prepareContext.payer;
-      const connection = new Connection(clusterApiUrl("devnet"));
-      ammInstance = new CpAmm(connection);
+      ammInstance = new CpAmm(createSvmConnection(svm));
 
       const result = await createPoolWithLiquidity(
-        context,
+        svm,
         ammInstance,
         payer,
         prepareContext.tokenAMint,
@@ -168,15 +160,11 @@ describe("getQuote2", () => {
       );
       pool = result.pool;
 
-      poolState = await getPool(
-        context.banksClient,
-        ammInstance._program,
-        pool,
-      );
+      poolState = getPool(svm, ammInstance._program, pool);
     });
 
     it("ExactIn: returns valid quote with zero compounding fee", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountIn = new BN(100 * 10 ** DECIMALS);
 
@@ -201,7 +189,7 @@ describe("getQuote2", () => {
     });
 
     it("ExactOut: returns valid quote with required input amount", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountOut = new BN(50 * 10 ** DECIMALS);
 
@@ -227,7 +215,7 @@ describe("getQuote2", () => {
     });
 
     it("PartialFill: returns valid quote allowing partial consumption", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountIn = new BN(100 * 10 ** DECIMALS);
 
@@ -249,7 +237,7 @@ describe("getQuote2", () => {
     });
 
     it("ExactIn B-to-A: returns valid quote for reverse direction", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountIn = new BN(100 * 10 ** DECIMALS);
 
@@ -272,26 +260,22 @@ describe("getQuote2", () => {
   });
 
   describe("Compounding liquidity pool", () => {
-    let context: ProgramTestContext;
+    let svm: LiteSVM;
     let payer: Keypair;
     let ammInstance: CpAmm;
     let pool: PublicKey;
     let poolState: PoolState;
 
     beforeEach(async () => {
-      context = await startTest();
-      const prepareContext = await setupTestContext(
-        context.banksClient,
-        context.payer,
-        false,
-      );
+      svm = initializeSVM();
+      const root = createAndFundWallet(svm);
+      const prepareContext = setupTestContext(svm, root, false);
 
       payer = prepareContext.payer;
-      const connection = new Connection(clusterApiUrl("devnet"));
-      ammInstance = new CpAmm(connection);
+      ammInstance = new CpAmm(createSvmConnection(svm));
 
       const result = await createPoolWithLiquidity(
-        context,
+        svm,
         ammInstance,
         payer,
         prepareContext.tokenAMint,
@@ -301,15 +285,11 @@ describe("getQuote2", () => {
       );
       pool = result.pool;
 
-      poolState = await getPool(
-        context.banksClient,
-        ammInstance._program,
-        pool,
-      );
+      poolState = getPool(svm, ammInstance._program, pool);
     });
 
     it("ExactIn A-to-B: returns valid quote with compounding fee split", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountIn = new BN(100 * 10 ** DECIMALS);
 
@@ -338,7 +318,7 @@ describe("getQuote2", () => {
     });
 
     it("ExactIn B-to-A: returns valid quote with fees on input", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountIn = new BN(100 * 10 ** DECIMALS);
 
@@ -365,7 +345,7 @@ describe("getQuote2", () => {
     });
 
     it("ExactOut: returns valid quote for compounding pool", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountOut = new BN(50 * 10 ** DECIMALS);
 
@@ -390,7 +370,7 @@ describe("getQuote2", () => {
     });
 
     it("PartialFill: returns valid quote for compounding pool", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountIn = new BN(100 * 10 ** DECIMALS);
 
@@ -411,7 +391,7 @@ describe("getQuote2", () => {
     });
 
     it("ExactIn with referral: splits referral fee correctly", async () => {
-      const clock = await context.banksClient.getClock();
+      const clock = svm.getClock();
       const currentPoint = new BN(Number(clock.unixTimestamp));
       const amountIn = new BN(100 * 10 ** DECIMALS);
 

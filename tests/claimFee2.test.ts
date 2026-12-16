@@ -1,18 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPool,
-  setupTestContext,
-  startTest,
-  transferSol,
-} from "./bankrun-utils/common";
-import {
-  clusterApiUrl,
-  Connection,
-  Keypair,
-  LAMPORTS_PER_SOL,
-  PublicKey,
-} from "@solana/web3.js";
+import { Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import { NATIVE_MINT, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
@@ -29,7 +15,17 @@ import {
   PoolFeesParams,
   PoolState,
 } from "../src";
-import { DECIMALS } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  getPool,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+  transferSol,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -48,7 +44,7 @@ const poolModes = [
 describe.each(poolModes)(
   "Claim Fee 2 ($label)",
   ({ collectFeeMode, compoundingFeeBps }) => {
-    let context: ProgramTestContext;
+    let svm: LiteSVM;
     let payer: Keypair;
     let tokenX: PublicKey;
     let tokenY: PublicKey;
@@ -61,24 +57,21 @@ describe.each(poolModes)(
     let poolState: PoolState;
 
     beforeEach(async () => {
-      context = await startTest();
-      const prepareContext = await setupTestContext(
-        context.banksClient,
-        context.payer,
-        false,
-      );
+      svm = initializeSVM();
+      const root = createAndFundWallet(svm);
+      const prepareContext = setupTestContext(svm, root, false);
       tempWSolAccountKP = Keypair.generate();
       recipientKP = Keypair.generate();
-      await transferSol(
-        context.banksClient,
-        context.payer,
+      transferSol(
+        svm,
+        root,
         tempWSolAccountKP.publicKey,
         new BN(LAMPORTS_PER_SOL),
       );
 
       // await transferSol(
-      //   context.banksClient,
-      //   context.payer,
+      //   svm,
+      //   root,
       //   recipientKP.publicKey,
       //   new BN(LAMPORTS_PER_SOL)
       // );
@@ -86,8 +79,7 @@ describe.each(poolModes)(
       payer = prepareContext.payer;
       tokenX = prepareContext.tokenAMint;
       tokenY = NATIVE_MINT;
-      const connection = new Connection(clusterApiUrl("devnet"));
-      ammInstance = new CpAmm(connection);
+      ammInstance = new CpAmm(createSvmConnection(svm));
 
       const baseFee = getBaseFeeParams({
         baseFeeMode: BaseFeeMode.FeeTimeSchedulerExponential,
@@ -149,16 +141,9 @@ describe.each(poolModes)(
       positionAddress = position;
       positionNftMint = positionNft.publicKey;
 
-      await executeTransaction(context.banksClient, transaction, [
-        payer,
-        positionNft,
-      ]);
+      executeTransaction(svm, transaction, [payer, positionNft]);
 
-      poolState = await getPool(
-        context.banksClient,
-        ammInstance._program,
-        poolAddress,
-      );
+      poolState = getPool(svm, ammInstance._program, poolAddress);
     });
 
     it("Claim position fee to receiver", async () => {
@@ -177,9 +162,8 @@ describe.each(poolModes)(
         tokenAProgram: getTokenProgram(poolState.tokenAFlag),
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         referralTokenAccount: null,
-        poolState: poolState,
       });
-      await executeTransaction(context.banksClient, swapAtoBTx, [payer]);
+      executeTransaction(svm, swapAtoBTx, [payer]);
 
       // swap B -> A
       const swapBtoATx = await ammInstance.swap({
@@ -196,9 +180,8 @@ describe.each(poolModes)(
         tokenAProgram: getTokenProgram(poolState.tokenAFlag),
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         referralTokenAccount: null,
-        poolState: poolState,
       });
-      await executeTransaction(context.banksClient, swapBtoATx, [payer]);
+      executeTransaction(svm, swapBtoATx, [payer]);
       // claim position fee
       const claimFeeReceiverTx = await ammInstance.claimPositionFee2({
         receiver: recipientKP.publicKey,
@@ -214,9 +197,7 @@ describe.each(poolModes)(
         tokenAProgram: getTokenProgram(poolState.tokenAFlag),
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
       });
-      await executeTransaction(context.banksClient, claimFeeReceiverTx, [
-        payer,
-      ]);
+      executeTransaction(svm, claimFeeReceiverTx, [payer]);
     });
   },
 );

@@ -1,21 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  createDynamicConfig,
-  createOperator,
-  encodePermissions,
-  LOCAL_ADMIN_KEYPAIR,
-  OperatorPermission,
-  processTransactionMaybeThrow,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import {
-  clusterApiUrl,
-  ComputeBudgetProgram,
-  Connection,
-  Keypair,
-  PublicKey,
-} from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import {
   ExtensionType,
@@ -32,7 +15,20 @@ import {
   MIN_SQRT_PRICE,
   PoolFeesParams,
 } from "../src";
-import { DECIMALS } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createDynamicConfig,
+  createOperator,
+  createSvmConnection,
+  DECIMALS,
+  encodePermissions,
+  executeTransaction,
+  initializeSVM,
+  LiteSVM,
+  LOCAL_ADMIN_KEYPAIR,
+  OperatorPermission,
+  setupTestContext,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -52,7 +48,7 @@ describe("Initialize customizable pool with dynamic config", () => {
   describe.each(poolModes)(
     "SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: Keypair;
       let tokenX: PublicKey;
@@ -61,28 +57,24 @@ describe("Initialize customizable pool with dynamic config", () => {
       let config: PublicKey;
 
       beforeEach(async () => {
-        context = await startTest();
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          false,
-        );
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
+        const prepareContext = setupTestContext(svm, root, false);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
 
-        await createOperator(context.banksClient, ammInstance._program, {
+        await createOperator(svm, ammInstance._program, {
           admin: LOCAL_ADMIN_KEYPAIR,
           whitelistAddress: LOCAL_ADMIN_KEYPAIR.publicKey,
           permission: encodePermissions([OperatorPermission.CreateConfigKey]),
         });
 
         config = await createDynamicConfig(
-          context.banksClient,
+          svm,
           ammInstance._program,
           LOCAL_ADMIN_KEYPAIR,
           new BN(1),
@@ -146,17 +138,7 @@ describe("Initialize customizable pool with dynamic config", () => {
 
         const { tx: transaction } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        transaction.add(
-          ComputeBudgetProgram.setComputeUnitLimit({
-            units: 400_000,
-          }),
-        );
-        transaction.recentBlockhash = (
-          await context.banksClient.getLatestBlockhash()
-        )[0];
-        transaction.sign(payer, positionNft, creator);
-
-        await processTransactionMaybeThrow(context.banksClient, transaction);
+        executeTransaction(svm, transaction, [payer, positionNft, creator]);
       });
 
       it("Initialize customizeable pool with FeeMarketCapSchedulerLinear", async () => {
@@ -216,17 +198,7 @@ describe("Initialize customizable pool with dynamic config", () => {
 
         const { tx: transaction } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        transaction.add(
-          ComputeBudgetProgram.setComputeUnitLimit({
-            units: 400_000,
-          }),
-        );
-        transaction.recentBlockhash = (
-          await context.banksClient.getLatestBlockhash()
-        )[0];
-        transaction.sign(payer, positionNft, creator);
-
-        await processTransactionMaybeThrow(context.banksClient, transaction);
+        executeTransaction(svm, transaction, [payer, positionNft, creator]);
       });
 
       it("Initialize customizeable pool with FeeMarketCapSchedulerExponential", async () => {
@@ -286,17 +258,7 @@ describe("Initialize customizable pool with dynamic config", () => {
 
         const { tx: transaction } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        transaction.add(
-          ComputeBudgetProgram.setComputeUnitLimit({
-            units: 400_000,
-          }),
-        );
-        transaction.recentBlockhash = (
-          await context.banksClient.getLatestBlockhash()
-        )[0];
-        transaction.sign(payer, positionNft, creator);
-
-        await processTransactionMaybeThrow(context.banksClient, transaction);
+        executeTransaction(svm, transaction, [payer, positionNft, creator]);
       });
     },
   );
@@ -304,7 +266,7 @@ describe("Initialize customizable pool with dynamic config", () => {
   describe.each(poolModes)(
     "Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: Keypair;
       let tokenX: PublicKey;
@@ -313,31 +275,26 @@ describe("Initialize customizable pool with dynamic config", () => {
       let config: PublicKey;
 
       beforeEach(async () => {
-        context = await startTest();
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
         const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          true,
-          extensions,
-        );
+        const prepareContext = setupTestContext(svm, root, true, extensions);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
 
-        await createOperator(context.banksClient, ammInstance._program, {
+        await createOperator(svm, ammInstance._program, {
           admin: LOCAL_ADMIN_KEYPAIR,
           whitelistAddress: LOCAL_ADMIN_KEYPAIR.publicKey,
           permission: encodePermissions([OperatorPermission.CreateConfigKey]),
         });
 
         config = await createDynamicConfig(
-          context.banksClient,
+          svm,
           ammInstance._program,
           LOCAL_ADMIN_KEYPAIR,
           new BN(2),
@@ -401,17 +358,7 @@ describe("Initialize customizable pool with dynamic config", () => {
 
         const { tx: transaction } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        transaction.add(
-          ComputeBudgetProgram.setComputeUnitLimit({
-            units: 400_000,
-          }),
-        );
-        transaction.recentBlockhash = (
-          await context.banksClient.getLatestBlockhash()
-        )[0];
-        transaction.sign(payer, positionNft, creator);
-
-        await processTransactionMaybeThrow(context.banksClient, transaction);
+        executeTransaction(svm, transaction, [payer, positionNft, creator]);
       });
     },
   );

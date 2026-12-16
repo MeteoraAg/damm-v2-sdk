@@ -1,17 +1,10 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import {
   ExtensionType,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
-import { DECIMALS } from "./bankrun-utils";
 import {
   BaseFeeMode,
   CollectFeeMode,
@@ -23,6 +16,15 @@ import {
   MIN_SQRT_PRICE,
   PoolFeesParams,
 } from "../src";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -42,7 +44,7 @@ describe("Create position", () => {
   describe.each(poolModes)(
     "SPL token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let user: Keypair;
       let payer: Keypair;
       let creator: Keypair;
@@ -51,21 +53,17 @@ describe("Create position", () => {
       let ammInstance: CpAmm;
       let params: InitializeCustomizeablePoolParams;
 
-      beforeEach(async () => {
-        context = await startTest();
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
 
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          false,
-        );
+        const prepareContext = setupTestContext(svm, root, false);
         payer = prepareContext.payer;
         creator = prepareContext.poolCreator;
         user = prepareContext.user;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
 
         const baseFee = getBaseFeeParams({
           baseFeeMode: BaseFeeMode.FeeTimeSchedulerExponential,
@@ -123,10 +121,7 @@ describe("Create position", () => {
         const { tx: transaction, pool } =
           await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
         // create position
         const userPositionNft = Keypair.generate();
@@ -139,10 +134,7 @@ describe("Create position", () => {
         };
         const createPositionTx =
           await ammInstance.createPosition(createPositionParams);
-        await executeTransaction(context.banksClient, createPositionTx, [
-          user,
-          userPositionNft,
-        ]);
+        executeTransaction(svm, createPositionTx, [user, userPositionNft]);
       });
     },
   );
@@ -150,7 +142,7 @@ describe("Create position", () => {
   describe.each(poolModes)(
     "Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let user: Keypair;
       let creator: Keypair;
@@ -159,23 +151,18 @@ describe("Create position", () => {
       let ammInstance: CpAmm;
       let params: InitializeCustomizeablePoolParams;
 
-      beforeEach(async () => {
-        context = await startTest();
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
         const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          true,
-          extensions,
-        );
+        const prepareContext = setupTestContext(svm, root, true, extensions);
         user = prepareContext.user;
         payer = prepareContext.payer;
         creator = prepareContext.poolCreator;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
 
         const baseFee = getBaseFeeParams({
           baseFeeMode: BaseFeeMode.FeeTimeSchedulerExponential,
@@ -231,10 +218,7 @@ describe("Create position", () => {
         params.positionNft = positionNft.publicKey;
         const { tx: transaction, pool } =
           await ammInstance.createCustomPool(params);
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
         // create position
         const userPositionNft = Keypair.generate();
@@ -247,10 +231,7 @@ describe("Create position", () => {
         };
         const createPositionTx =
           await ammInstance.createPosition(createPositionParams);
-        await executeTransaction(context.banksClient, createPositionTx, [
-          user,
-          userPositionNft,
-        ]);
+        executeTransaction(svm, createPositionTx, [user, userPositionNft]);
       });
     },
   );

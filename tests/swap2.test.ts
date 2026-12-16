@@ -1,12 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPool,
-  getPosition,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import {
   ExtensionType,
@@ -29,7 +21,18 @@ import {
   Swap2Params,
   SwapMode,
 } from "../src";
-import { DECIMALS, U64_MAX } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  getPool,
+  getPosition,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+  U64_MAX,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -49,7 +52,7 @@ describe("Swap2", () => {
   describe.each(poolModes)(
     "Swap2 with SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: PublicKey;
       let tokenX: PublicKey;
@@ -57,19 +60,15 @@ describe("Swap2", () => {
       let ammInstance: CpAmm;
 
       beforeEach(async () => {
-        context = await startTest();
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          false,
-        );
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
+        const prepareContext = setupTestContext(svm, root, false);
 
         creator = prepareContext.poolCreator.publicKey;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Swap2 ExactIn", async () => {
@@ -130,21 +129,10 @@ describe("Swap2", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -176,7 +164,7 @@ describe("Swap2", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+        executeTransaction(svm, addLiquidityTx, [payer]);
 
         const swap2Params: Swap2Params = {
           payer: payer.publicKey,
@@ -190,13 +178,12 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
           swapMode: SwapMode.ExactIn,
           amountIn: new BN(100 * 10 ** DECIMALS),
           minimumAmountOut: new BN(0),
         };
         const swap2Tx = await ammInstance.swap2(swap2Params);
-        await executeTransaction(context.banksClient, swap2Tx, [payer]);
+        executeTransaction(svm, swap2Tx, [payer]);
       });
 
       it("Swap2 ExactOut", async () => {
@@ -257,21 +244,10 @@ describe("Swap2", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -303,7 +279,7 @@ describe("Swap2", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+        executeTransaction(svm, addLiquidityTx, [payer]);
 
         const swap2Params: Swap2Params = {
           payer: payer.publicKey,
@@ -317,13 +293,12 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
           swapMode: SwapMode.ExactOut,
           amountOut: new BN(50 * 10 ** DECIMALS),
           maximumAmountIn: new BN(500 * 10 ** DECIMALS),
         };
         const swap2Tx = await ammInstance.swap2(swap2Params);
-        await executeTransaction(context.banksClient, swap2Tx, [payer]);
+        executeTransaction(svm, swap2Tx, [payer]);
       });
 
       it("Swap2 PartialFill", async () => {
@@ -384,21 +359,10 @@ describe("Swap2", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -430,7 +394,7 @@ describe("Swap2", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+        executeTransaction(svm, addLiquidityTx, [payer]);
 
         const swap2Params: Swap2Params = {
           payer: payer.publicKey,
@@ -444,13 +408,12 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
           swapMode: SwapMode.PartialFill,
           amountIn: new BN(100 * 10 ** DECIMALS),
           minimumAmountOut: new BN(0),
         };
         const swap2Tx = await ammInstance.swap2(swap2Params);
-        await executeTransaction(context.banksClient, swap2Tx, [payer]);
+        executeTransaction(svm, swap2Tx, [payer]);
       });
     },
   );
@@ -458,7 +421,7 @@ describe("Swap2", () => {
   describe.each(poolModes)(
     "Swap2 with Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: PublicKey;
       let tokenX: PublicKey;
@@ -466,22 +429,16 @@ describe("Swap2", () => {
       let ammInstance: CpAmm;
 
       beforeEach(async () => {
-        context = await startTest();
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
         const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          true,
-          extensions,
-        );
+        const prepareContext = setupTestContext(svm, root, true, extensions);
 
         creator = prepareContext.poolCreator.publicKey;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Swap2 ExactIn", async () => {
@@ -542,21 +499,10 @@ describe("Swap2", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -588,7 +534,7 @@ describe("Swap2", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+        executeTransaction(svm, addLiquidityTx, [payer]);
 
         const swap2Params: Swap2Params = {
           payer: payer.publicKey,
@@ -602,13 +548,12 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
           swapMode: SwapMode.ExactIn,
           amountIn: new BN(100 * 10 ** DECIMALS),
           minimumAmountOut: new BN(0),
         };
         const swap2Tx = await ammInstance.swap2(swap2Params);
-        await executeTransaction(context.banksClient, swap2Tx, [payer]);
+        executeTransaction(svm, swap2Tx, [payer]);
       });
 
       it("Swap2 ExactOut", async () => {
@@ -669,21 +614,10 @@ describe("Swap2", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -715,7 +649,7 @@ describe("Swap2", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+        executeTransaction(svm, addLiquidityTx, [payer]);
 
         const swap2Params: Swap2Params = {
           payer: payer.publicKey,
@@ -729,13 +663,12 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
           swapMode: SwapMode.ExactOut,
           amountOut: new BN(50 * 10 ** DECIMALS),
           maximumAmountIn: new BN(500 * 10 ** DECIMALS),
         };
         const swap2Tx = await ammInstance.swap2(swap2Params);
-        await executeTransaction(context.banksClient, swap2Tx, [payer]);
+        executeTransaction(svm, swap2Tx, [payer]);
       });
 
       it("Swap2 PartialFill", async () => {
@@ -796,21 +729,10 @@ describe("Swap2", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -842,7 +764,7 @@ describe("Swap2", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+        executeTransaction(svm, addLiquidityTx, [payer]);
 
         const swap2Params: Swap2Params = {
           payer: payer.publicKey,
@@ -856,13 +778,12 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
           swapMode: SwapMode.PartialFill,
           amountIn: new BN(100 * 10 ** DECIMALS),
           minimumAmountOut: new BN(0),
         };
         const swap2Tx = await ammInstance.swap2(swap2Params);
-        await executeTransaction(context.banksClient, swap2Tx, [payer]);
+        executeTransaction(svm, swap2Tx, [payer]);
       });
     },
   );

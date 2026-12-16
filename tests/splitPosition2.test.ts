@@ -1,11 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPosition,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import {
   ExtensionType,
@@ -29,7 +22,16 @@ import {
   SPLIT_POSITION_DENOMINATOR,
   SplitPosition2Params,
 } from "../src";
-import { DECIMALS } from "./bankrun-utils";
+import {
+  DECIMALS,
+  LiteSVM,
+  createAndFundWallet,
+  createSvmConnection,
+  executeTransaction,
+  getPosition,
+  initializeSVM,
+  setupTestContext,
+} from "./helpers";
 
 const poolModes = [
   {
@@ -48,7 +50,7 @@ describe("Split Position 2", () => {
   describe.each(poolModes)(
     "Split position 2 with SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let poolCreator: Keypair;
       let user: Keypair;
@@ -56,21 +58,17 @@ describe("Split Position 2", () => {
       let tokenY: PublicKey;
       let ammInstance: CpAmm;
 
-      beforeEach(async () => {
-        context = await startTest();
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          false,
-        );
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
+        const prepareContext = setupTestContext(svm, root, false);
 
         poolCreator = prepareContext.poolCreator;
         user = prepareContext.user;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Should successfully split position 2 between poolCreator and user", async () => {
@@ -131,7 +129,7 @@ describe("Split Position 2", () => {
           position: firstPosition,
         } = await ammInstance.createCustomPool(createPoolParams);
 
-        await executeTransaction(context.banksClient, createPoolTransaction, [
+        executeTransaction(svm, createPoolTransaction, [
           payer,
           firstPositionNft,
         ]);
@@ -147,7 +145,7 @@ describe("Split Position 2", () => {
         const createSecondPositionTx = await ammInstance.createPosition(
           createSecondPositionParams,
         );
-        await executeTransaction(context.banksClient, createSecondPositionTx, [
+        executeTransaction(svm, createSecondPositionTx, [
           user,
           secondPositionNft,
         ]);
@@ -174,18 +172,15 @@ describe("Split Position 2", () => {
 
         const splitPositionTx =
           await ammInstance.splitPosition2(splitPositionParams);
-        await executeTransaction(context.banksClient, splitPositionTx, [
-          poolCreator,
-          user,
-        ]);
+        executeTransaction(svm, splitPositionTx, [poolCreator, user]);
 
-        const afterFirstPositionState = await getPosition(
-          context.banksClient,
+        const afterFirstPositionState = getPosition(
+          svm,
           ammInstance._program,
           firstPosition,
         );
-        const afterSecondPositionState = await getPosition(
-          context.banksClient,
+        const afterSecondPositionState = getPosition(
+          svm,
           ammInstance._program,
           secondPosition,
         );
@@ -209,7 +204,7 @@ describe("Split Position 2", () => {
   describe.each(poolModes)(
     "Split position 2 with Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let poolCreator: Keypair;
       let user: Keypair;
@@ -217,15 +212,11 @@ describe("Split Position 2", () => {
       let tokenY: PublicKey;
       let ammInstance: CpAmm;
 
-      beforeEach(async () => {
-        context = await startTest();
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
         const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          true,
-          extensions,
-        );
+        const prepareContext = setupTestContext(svm, root, true, extensions);
 
         poolCreator = prepareContext.poolCreator;
         user = prepareContext.user;
@@ -233,8 +224,7 @@ describe("Split Position 2", () => {
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Should successfully split position 2 between poolCreator and user with Token 2022", async () => {
@@ -295,7 +285,7 @@ describe("Split Position 2", () => {
           position: firstPosition,
         } = await ammInstance.createCustomPool(createPoolParams);
 
-        await executeTransaction(context.banksClient, createPoolTransaction, [
+        executeTransaction(svm, createPoolTransaction, [
           payer,
           firstPositionNft,
         ]);
@@ -311,7 +301,7 @@ describe("Split Position 2", () => {
         const createSecondPositionTx = await ammInstance.createPosition(
           createSecondPositionParams,
         );
-        await executeTransaction(context.banksClient, createSecondPositionTx, [
+        executeTransaction(svm, createSecondPositionTx, [
           user,
           secondPositionNft,
         ]);
@@ -338,18 +328,15 @@ describe("Split Position 2", () => {
 
         const splitPositionTx =
           await ammInstance.splitPosition2(splitPositionParams);
-        await executeTransaction(context.banksClient, splitPositionTx, [
-          poolCreator,
-          user,
-        ]);
+        executeTransaction(svm, splitPositionTx, [poolCreator, user]);
 
-        const afterFirstPositionState = await getPosition(
-          context.banksClient,
+        const afterFirstPositionState = getPosition(
+          svm,
           ammInstance._program,
           firstPosition,
         );
-        const afterSecondPositionState = await getPosition(
-          context.banksClient,
+        const afterSecondPositionState = getPosition(
+          svm,
           ammInstance._program,
           secondPosition,
         );

@@ -1,11 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPool,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import {
   ExtensionType,
@@ -27,7 +20,17 @@ import {
   PoolFeesParams,
   RemoveAllLiquidityParams,
 } from "../src";
-import { DECIMALS, U64_MAX } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  getPool,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+  U64_MAX,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -47,27 +50,23 @@ describe("Remove liquidity & Close position", () => {
   describe.each(poolModes)(
     "Remove all liquidity and close position with SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: Keypair;
       let tokenX: PublicKey;
       let tokenY: PublicKey;
       let ammInstance: CpAmm;
 
-      beforeEach(async () => {
-        context = await startTest();
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          false,
-        );
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
+        const prepareContext = setupTestContext(svm, root, false);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Success case", async () => {
@@ -127,17 +126,10 @@ describe("Remove liquidity & Close position", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
         // add liquidity
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -169,9 +161,7 @@ describe("Remove liquidity & Close position", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [
-          creator,
-        ]);
+        executeTransaction(svm, addLiquidityTx, [creator]);
 
         let removeLiquidityParams: RemoveAllLiquidityParams = {
           ...addLiquidityParams,
@@ -186,9 +176,7 @@ describe("Remove liquidity & Close position", () => {
           removeLiquidityParams,
         );
 
-        await executeTransaction(context.banksClient, removeAllLiquidityTx, [
-          creator,
-        ]);
+        executeTransaction(svm, removeAllLiquidityTx, [creator]);
 
         // close position
         const closePositionTx = await ammInstance.closePosition({
@@ -198,9 +186,7 @@ describe("Remove liquidity & Close position", () => {
           positionNftMint: positionNft.publicKey,
           positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
         });
-        await executeTransaction(context.banksClient, closePositionTx, [
-          creator,
-        ]);
+        executeTransaction(svm, closePositionTx, [creator]);
       });
     },
   );
@@ -208,30 +194,25 @@ describe("Remove liquidity & Close position", () => {
   describe.each(poolModes)(
     "Remove all liquidity and close position with Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: Keypair;
       let tokenX: PublicKey;
       let tokenY: PublicKey;
       let ammInstance: CpAmm;
 
-      beforeEach(async () => {
-        context = await startTest();
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
         const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          true,
-          extensions,
-        );
+        const prepareContext = setupTestContext(svm, root, true, extensions);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Success case", async () => {
@@ -291,16 +272,9 @@ describe("Remove liquidity & Close position", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
 
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
@@ -333,9 +307,7 @@ describe("Remove liquidity & Close position", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [
-          creator,
-        ]);
+        executeTransaction(svm, addLiquidityTx, [creator]);
 
         // remove liquidiy
         let removeLiquidityParams: RemoveAllLiquidityParams = {
@@ -351,9 +323,7 @@ describe("Remove liquidity & Close position", () => {
           removeLiquidityParams,
         );
 
-        await executeTransaction(context.banksClient, removeAllLiquidityTx, [
-          creator,
-        ]);
+        executeTransaction(svm, removeAllLiquidityTx, [creator]);
 
         // close position
         const closePositionTx = await ammInstance.closePosition({
@@ -363,9 +333,7 @@ describe("Remove liquidity & Close position", () => {
           positionNftMint: positionNft.publicKey,
           positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
         });
-        await executeTransaction(context.banksClient, closePositionTx, [
-          creator,
-        ]);
+        executeTransaction(svm, closePositionTx, [creator]);
       });
     },
   );

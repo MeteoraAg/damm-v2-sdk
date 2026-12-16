@@ -1,16 +1,4 @@
-import { BanksClient, Clock, ProgramTestContext } from "solana-bankrun";
-import {
-  processTransactionMaybeThrow,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import {
-  clusterApiUrl,
-  ComputeBudgetProgram,
-  Connection,
-  Keypair,
-  PublicKey,
-} from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
@@ -24,7 +12,16 @@ import {
   MIN_SQRT_PRICE,
   PoolFeesParams,
 } from "../src";
-import { DECIMALS } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  initializeSVM,
+  LiteSVM,
+  sendTransaction,
+  setupTestContext,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -43,7 +40,7 @@ const poolModes = [
 describe.each(poolModes)(
   "Permissionless reward ($label)",
   ({ collectFeeMode, compoundingFeeBps }) => {
-    let context: ProgramTestContext;
+    let svm: LiteSVM;
     let payer: Keypair;
     let creator: Keypair;
     let tokenAMint: PublicKey;
@@ -51,26 +48,22 @@ describe.each(poolModes)(
     let rewardMint: PublicKey;
     let ammInstance: CpAmm;
 
-    beforeEach(async () => {
-      context = await startTest();
-      const prepareContext = await setupTestContext(
-        context.banksClient,
-        context.payer,
-        false,
-      );
+    beforeEach(() => {
+      svm = initializeSVM();
+      const root = createAndFundWallet(svm);
+      const prepareContext = setupTestContext(svm, root, false);
 
       creator = prepareContext.poolCreator;
       payer = prepareContext.payer;
       tokenAMint = prepareContext.tokenAMint;
       tokenBMint = prepareContext.tokenBMint;
       rewardMint = prepareContext.rewardMint;
-      const connection = new Connection(clusterApiUrl("devnet"));
-      ammInstance = new CpAmm(connection);
+      ammInstance = new CpAmm(createSvmConnection(svm));
     });
 
     it("Full flow ", async () => {
       const { pool, position } = await createPool(
-        context.banksClient,
+        svm,
         ammInstance,
         payer,
         creator,
@@ -82,7 +75,7 @@ describe.each(poolModes)(
       const rewardIndex = 0;
       const rewardDuration = new BN(24 * 60 * 60);
       await rewardFlow(
-        context,
+        svm,
         ammInstance,
         creator,
         payer,
@@ -97,7 +90,7 @@ describe.each(poolModes)(
 );
 
 async function createPool(
-  banksClient: BanksClient,
+  svm: LiteSVM,
   ammInstance: CpAmm,
   payer: Keypair,
   creator: Keypair,
@@ -162,21 +155,13 @@ async function createPool(
     pool,
     position,
   } = await ammInstance.createCustomPool(params);
-  transaction.add(
-    ComputeBudgetProgram.setComputeUnitLimit({
-      units: 400_000,
-    }),
-  );
-  transaction.recentBlockhash = (await banksClient.getLatestBlockhash())[0];
-  transaction.sign(payer, positionNft);
-
-  await processTransactionMaybeThrow(banksClient, transaction);
+  executeTransaction(svm, transaction, [payer, positionNft]);
 
   return { pool, position };
 }
 
 async function rewardFlow(
-  context: ProgramTestContext,
+  svm: LiteSVM,
   ammInstance: CpAmm,
   creator: Keypair,
   payer: Keypair,
@@ -197,12 +182,7 @@ async function rewardFlow(
     rewardMintProgram: TOKEN_PROGRAM_ID,
   });
 
-  transaction.recentBlockhash = (
-    await context.banksClient.getLatestBlockhash()
-  )[0];
-  transaction.sign(payer, creator);
-
-  await processTransactionMaybeThrow(context.banksClient, transaction);
+  sendTransaction(svm, transaction, [payer, creator]);
 
   // update reward duration
   const updateRewardDuration = await ammInstance.updateRewardDuration({
@@ -212,12 +192,7 @@ async function rewardFlow(
     newDuration: new BN(2 * 24 * 60 * 60),
   });
 
-  updateRewardDuration.recentBlockhash = (
-    await context.banksClient.getLatestBlockhash()
-  )[0];
-  updateRewardDuration.sign(creator);
-
-  await processTransactionMaybeThrow(context.banksClient, updateRewardDuration);
+  sendTransaction(svm, updateRewardDuration, [creator]);
 
   // update reward funder
   const updateRewardFunder = await ammInstance.updateRewardFunder({
@@ -227,10 +202,5 @@ async function rewardFlow(
     newFunder: creator.publicKey,
   });
 
-  updateRewardFunder.recentBlockhash = (
-    await context.banksClient.getLatestBlockhash()
-  )[0];
-  updateRewardFunder.sign(creator);
-
-  await processTransactionMaybeThrow(context.banksClient, updateRewardFunder);
+  sendTransaction(svm, updateRewardFunder, [creator]);
 }

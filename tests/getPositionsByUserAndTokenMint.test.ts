@@ -1,14 +1,6 @@
-import { ProgramTestContext } from "solana-bankrun";
-import { BanksClient } from "solana-bankrun";
-import {
-  executeTransaction,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { createToken, DECIMALS, mintTo } from "./bankrun-utils";
 import {
   ActivationType,
   BaseFeeMode,
@@ -16,7 +8,6 @@ import {
   CpAmm,
   CreatePositionParams,
   derivePositionAddress,
-  derivePositionNftAccount,
   getBaseFeeParams,
   InitializeCustomizeablePoolParams,
   MAX_SQRT_PRICE,
@@ -25,48 +16,22 @@ import {
   POOL_TOKEN_A_MINT_OFFSET,
   POOL_TOKEN_B_MINT_OFFSET,
 } from "../src";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  createToken,
+  DECIMALS,
+  executeTransaction,
+  initializeSVM,
+  LiteSVM,
+  mintTo,
+  setupTestContext,
+} from "./helpers";
 import { beforeEach, describe, expect, it } from "vitest";
 
-function makeBankrunConnection(
-  banksClient: BanksClient,
-  positionNftMints: PublicKey[],
-): Connection {
-  return {
-    getTokenAccountsByOwner: async () => {
-      const value: Array<{ pubkey: PublicKey; account: { data: Buffer } }> = [];
-      for (const nftMint of positionNftMints) {
-        const nftAccount = derivePositionNftAccount(nftMint);
-        const account = await banksClient.getAccount(nftAccount);
-        if (!account) continue;
-        value.push({
-          pubkey: nftAccount,
-          account: { data: Buffer.from(account.data) },
-        });
-      }
-      return { value };
-    },
-    getMultipleAccountsInfoAndContext: async (publicKeys: PublicKey[]) => {
-      const value = [];
-      for (const publicKey of publicKeys) {
-        const account = await banksClient.getAccount(publicKey);
-        value.push(
-          account
-            ? {
-                ...account,
-                owner: new PublicKey(account.owner),
-                data: Buffer.from(account.data),
-                lamports: Number(account.lamports),
-              }
-            : null,
-        );
-      }
-      return { context: { slot: 0 }, value };
-    },
-  } as unknown as Connection;
-}
-
 describe("getPositionsByUserAndTokenMint", () => {
-  let context: ProgramTestContext;
+  let svm: LiteSVM;
+  let root: Keypair;
   let payer: Keypair;
   let user: Keypair;
   let creator: Keypair;
@@ -78,7 +43,6 @@ describe("getPositionsByUserAndTokenMint", () => {
   let poolZY: PublicKey;
   let positionXY: PublicKey;
   let positionZY: PublicKey;
-  let userPositionNfts: PublicKey[];
 
   const createPoolAndUserPosition = async (
     tokenAMint: PublicKey,
@@ -135,7 +99,7 @@ describe("getPositionsByUserAndTokenMint", () => {
     };
 
     const { tx, pool } = await ammInstance.createCustomPool(params);
-    await executeTransaction(context.banksClient, tx, [payer, poolPositionNft]);
+    executeTransaction(svm, tx, [payer, poolPositionNft]);
 
     const userPositionNft = Keypair.generate();
     const createPositionParams: CreatePositionParams = {
@@ -146,10 +110,7 @@ describe("getPositionsByUserAndTokenMint", () => {
     };
     const createPositionTx =
       await ammInstance.createPosition(createPositionParams);
-    await executeTransaction(context.banksClient, createPositionTx, [
-      user,
-      userPositionNft,
-    ]);
+    executeTransaction(svm, createPositionTx, [user, userPositionNft]);
 
     return {
       pool,
@@ -159,13 +120,10 @@ describe("getPositionsByUserAndTokenMint", () => {
   };
 
   beforeEach(async () => {
-    context = await startTest();
+    svm = initializeSVM();
+    root = createAndFundWallet(svm);
 
-    const prepareContext = await setupTestContext(
-      context.banksClient,
-      context.payer,
-      false,
-    );
+    const prepareContext = setupTestContext(svm, root, false);
     payer = prepareContext.payer;
     creator = prepareContext.poolCreator;
     user = prepareContext.user;
@@ -174,23 +132,18 @@ describe("getPositionsByUserAndTokenMint", () => {
 
     // a third mint so the user has positions in a pool that does NOT contain tokenX
     const tokenZKeypair = Keypair.generate();
-    await createToken(
-      context.banksClient,
-      context.payer,
-      tokenZKeypair,
-      context.payer.publicKey,
-    );
+    createToken(svm, root, tokenZKeypair, root.publicKey);
     tokenZ = tokenZKeypair.publicKey;
-    await mintTo(
-      context.banksClient,
-      context.payer,
+    mintTo(
+      svm,
+      root,
       tokenZ,
-      context.payer,
+      root,
       payer.publicKey,
       BigInt(100_000_000 * 10 ** DECIMALS),
     );
 
-    ammInstance = new CpAmm(new Connection(clusterApiUrl("devnet")));
+    ammInstance = new CpAmm(createSvmConnection(svm));
 
     const xy = await createPoolAndUserPosition(tokenX, tokenY);
     const zy = await createPoolAndUserPosition(tokenZ, tokenY);
@@ -198,7 +151,6 @@ describe("getPositionsByUserAndTokenMint", () => {
     poolZY = zy.pool;
     positionXY = xy.position;
     positionZY = zy.position;
-    userPositionNfts = [xy.nftMint, zy.nftMint];
   });
 
   it("stores token mints at the offsets used by the pool memcmp filters", async () => {
@@ -206,7 +158,7 @@ describe("getPositionsByUserAndTokenMint", () => {
       [poolXY, tokenX, tokenY],
       [poolZY, tokenZ, tokenY],
     ] as const) {
-      const account = await context.banksClient.getAccount(pool);
+      const account = svm.getAccount(pool);
       expect(account).not.toBeNull();
 
       const data = Buffer.from(account.data);
@@ -223,12 +175,8 @@ describe("getPositionsByUserAndTokenMint", () => {
   });
 
   it("returns only the user's positions in pools containing the mint", async () => {
-    const bankrunAmm = new CpAmm(
-      makeBankrunConnection(context.banksClient, userPositionNfts),
-    );
-
     // tokenX is only in pool XY
-    const byTokenX = await bankrunAmm.getPositionsByUserAndTokenMint(
+    const byTokenX = await ammInstance.getPositionsByUserAndTokenMint(
       user.publicKey,
       tokenX,
     );
@@ -240,7 +188,7 @@ describe("getPositionsByUserAndTokenMint", () => {
     expect(byTokenX[0].positionState.pool.toBase58()).toBe(poolXY.toBase58());
 
     // tokenZ is only in pool ZY
-    const byTokenZ = await bankrunAmm.getPositionsByUserAndTokenMint(
+    const byTokenZ = await ammInstance.getPositionsByUserAndTokenMint(
       user.publicKey,
       tokenZ,
     );
@@ -249,7 +197,7 @@ describe("getPositionsByUserAndTokenMint", () => {
     ]);
 
     // tokenY is on the B side of both pools
-    const byTokenY = await bankrunAmm.getPositionsByUserAndTokenMint(
+    const byTokenY = await ammInstance.getPositionsByUserAndTokenMint(
       user.publicKey,
       tokenY,
     );
@@ -261,7 +209,7 @@ describe("getPositionsByUserAndTokenMint", () => {
     }
 
     // an unrelated mint matches nothing
-    const byRandomMint = await bankrunAmm.getPositionsByUserAndTokenMint(
+    const byRandomMint = await ammInstance.getPositionsByUserAndTokenMint(
       user.publicKey,
       Keypair.generate().publicKey,
     );

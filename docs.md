@@ -180,6 +180,7 @@ const createPoolTx = await cpAmm.createPool({
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - The `config` parameter should be a valid configuration account
 - Private configs may set `ConfigPermission.CreatePoolWithoutMintValidation` to skip both the permissionless Token-2022 extension check and the token-badge check. Token-2022 wrapped SOL is still rejected
+- For each mint, the SDK passes its access-registry token badge when one exists, else its legacy cp-amm token badge
 - Pool creation automatically creates an initial position
 - Use `preparePoolCreationParams` to calculate proper `initSqrtPrice` and `liquidityDelta`
 
@@ -234,7 +235,7 @@ interface PoolFeesParams {
 // Base Fee Mode Types:
 // 0 = Fee Time Scheduler Linear
 // 1 = Fee Time Scheduler Exponential
-// 2 = Rate Limiter
+// 2 = Rate Limiter (deprecated, existing pools charge cliffFeeNumerator as a flat base fee)
 // 3 = Fee Market Cap Scheduler Linear
 // 4 = Fee Market Cap Scheduler Exponential
 
@@ -332,6 +333,7 @@ const { tx, pool, position } = await cpAmm.createCustomPool({
 - Use this function instead of `createPool` when you need custom fee structures
 - Use `preparePoolCreationParams` to calculate proper `initSqrtPrice` and `liquidityDelta`
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
+- For each mint, the SDK passes its access-registry token badge when one exists, else its legacy cp-amm token badge
 
 ---
 
@@ -448,6 +450,7 @@ const { tx, pool, position } = await cpAmm.createCustomPoolWithDynamicConfig({
 
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - Private configs may set `ConfigPermission.CreatePoolWithoutMintValidation` to skip token-badge mint checks. Token-2022 wrapped SOL is still rejected
+- For each mint, the SDK passes its access-registry token badge when one exists, else its legacy cp-amm token badge
 
 ---
 
@@ -969,7 +972,6 @@ interface SwapParams {
   tokenBProgram: PublicKey; // Token program for token B
   referralTokenAccount: PublicKey | null; // Referral account for fees, null if none
   receiver?: PublicKey; // Optional receiver of the input and output tokens
-  poolState?: PoolState; // Optional pool state to pass in to atomically fetch the pool state
 }
 ```
 
@@ -1049,7 +1051,6 @@ interface Swap2Params {
   tokenBProgram: PublicKey; // Token program for token B
   referralTokenAccount: PublicKey | null; // Referral account for fees, null if none
   receiver?: PublicKey; // Optional receiver of the input and output tokens
-  poolState?: PoolState; // Optional pool state to avoid refetching
   // Union type: provide one of the following swap mode configurations:
   // ExactIn: { swapMode: SwapMode.ExactIn, amountIn: BN, minimumAmountOut: BN }
   // ExactOut: { swapMode: SwapMode.ExactOut, amountOut: BN, maximumAmountIn: BN }
@@ -1928,6 +1929,7 @@ const initializeRewardTx = await cpAmm.initializeReward({
 - The reward mint program is the program that will mint the reward
 - Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for admins only.
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported as a reward mint. Use SPL wrapped SOL (`NATIVE_MINT`)
+- The SDK passes the reward mint's access-registry token badge when one exists, else its legacy cp-amm token badge
 
 ---
 

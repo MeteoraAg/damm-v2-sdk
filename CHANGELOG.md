@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## damm_v2_sdk [1.6.0]
+
+### Changed
+
+- Synced the IDL and program fixture to cp_amm 0.2.6. Tests run on LiteSVM, because solana-bankrun cannot run the 0.2.6 program.
+- Existing `BaseFeeMode.RateLimiter` pools charge `cliffFeeNumerator` as a flat base fee. Fee quotes for those pools no longer apply the rate-limiter fee increment.
+- **Breaking:** Removed the rate-limiter fee curve helpers `isZeroRateLimiter`, `isNonZeroRateLimiter`, `isRateLimiterApplied`, `getMaxIndex`, `getFeeNumeratorFromIncludedFeeAmount`, `getFeeNumeratorFromExcludedFeeAmount`, `getExcludedFeeAmountFromIncludedFeeAmount`, `getCheckedAmounts`, `getRateLimiterMinBaseFeeNumerator`, and `getRateLimiterMaxBaseFeeNumerator`.
+- **Breaking:** `validateFeeRateLimiter` takes `(cliffFeeNumerator, feeVersion)` and only checks that `cliffFeeNumerator` is within the valid fee range. Removed `validateFeeRateLimiterBaseFeeIsStatic`.
+- **Breaking:** Removed `poolState` from `SwapParams` and `Swap2Params`. `swap` and `swap2` no longer fetch the pool or add the instructions sysvar for rate-limiter pools.
+- `createPool`, `createCustomPool`, `createCustomPoolWithDynamicConfig`, `initializeReward`, and `initializeAndFundReward` pass each mint's access-registry token badge when one exists, else its legacy cp-amm token badge. Pool creation passes no token badge accounts when neither mint has a badge.
+
+### Added
+
+- `ACCESS_REGISTRY_PROGRAM_ID` and `deriveAccessRegistryTokenBadgeAddress` for access-registry token badges.
+
 ## damm_v2_sdk [1.5.1]
 
 ### Changed

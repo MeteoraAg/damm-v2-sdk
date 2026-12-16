@@ -134,6 +134,7 @@ import {
   swapQuotePartialInput,
 } from "./math";
 import {
+  ACCESS_REGISTRY_PROGRAM_ID,
   CP_AMM_PROGRAM_ID,
   DEAD_LIQUIDITY,
   POOL_TOKEN_A_MINT_OFFSET,
@@ -209,6 +210,7 @@ export class CpAmm {
 
   /**
    * Finds the token badge of each mint: its access-registry badge, else its legacy cp-amm badge, else null.
+   * An address counts as a badge only when the badge's program owns it.
    * @param tokenMints - Public keys of the token mints
    * @returns The token badge of each mint, in the same order
    */
@@ -224,8 +226,12 @@ export class CpAmm {
         tokenBadges,
       );
     return tokenMints.map((_, i) => {
-      if (accounts[2 * i]) return tokenBadges[2 * i];
-      if (accounts[2 * i + 1]) return tokenBadges[2 * i + 1];
+      if (accounts[2 * i]?.owner.equals(ACCESS_REGISTRY_PROGRAM_ID)) {
+        return tokenBadges[2 * i];
+      }
+      if (accounts[2 * i + 1]?.owner.equals(CP_AMM_PROGRAM_ID)) {
+        return tokenBadges[2 * i + 1];
+      }
       return null;
     });
   }

@@ -243,6 +243,25 @@ describe("Token badge", () => {
     expect(svm.getAccount(pool)).not.toBeNull();
   });
 
+  it("uses the legacy token badge when the access-registry badge address holds no badge", async () => {
+    writeLegacyTokenBadge(svm, tokenAMint);
+    svm.setAccount(deriveAccessRegistryTokenBadgeAddress(tokenAMint), {
+      lamports: Number(svm.minimumBalanceForRentExemption(BigInt(0))),
+      data: new Uint8Array(0),
+      owner: SystemProgram.programId,
+      executable: false,
+    });
+    const { tx, pool, signers } = await buildCreatePool();
+
+    const keys = poolCreationKeys(tx);
+    expect(keys).toContainEqual(deriveTokenBadgeAddress(tokenAMint));
+    expect(keys).not.toContainEqual(
+      deriveAccessRegistryTokenBadgeAddress(tokenAMint),
+    );
+    executeTransaction(svm, tx, signers);
+    expect(svm.getAccount(pool)).not.toBeNull();
+  });
+
   it("initializes a reward with an access-registry token badge", async () => {
     const plainMintA = Keypair.generate();
     const plainMintB = Keypair.generate();

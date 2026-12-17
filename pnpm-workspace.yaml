@@ -14,12 +14,13 @@ auditConfig:
     - GHSA-528h-pc64-c93x
     - GHSA-hqr4-qq8f-hg3x
     - GHSA-mjw6-4jj6-33hc
-    # toml 3 (fixed in 5): @coral-xyz/anchor only parses Anchor.toml in `workspace`, which the SDK
-    # doesn't use
+    # toml (fixed in 5.0.1): @coral-xyz/anchor only parses Anchor.toml in `workspace`, which the
+    # SDK doesn't use
     - GHSA-4qx8-w7c3-pj3p
     - GHSA-82x6-q7mm-w9cf
     - GHSA-9j65-hcg3-gc64
     - GHSA-9qmh-m7c6-f92p
+    - GHSA-h895-cgqg-jf52
     - GHSA-v5mp-jgw5-2x6j
     # uuid 8 (fixed in 11): jayson only calls v4, the advisory is v3/v5/v6 with `buf`
     - GHSA-w5hq-g745-h8pq

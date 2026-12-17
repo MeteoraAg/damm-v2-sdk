@@ -20,8 +20,7 @@ import {
   getFeeOnAmount,
   getIncludedFeeAmount,
   getMaxFeeNumerator,
-  getTotalTradingFeeFromExcludedFeeAmount,
-  getTotalTradingFeeFromIncludedFeeAmount,
+  getTotalTradingFeeNumerator,
   splitFees,
 } from "./feeMath";
 import { Mint } from "@solana/spl-token";
@@ -101,18 +100,11 @@ export function getSwapResultFromExactInput(
   const liquidityHandler = getLiquidityHandler(poolState);
   const maxFeeNumerator = getMaxFeeNumerator(poolState.feeVersion);
 
-  // We can compute the trade_fee_numerator here. Instead of separately for amount_in, and amount_out.
-  // This is because FeeRateLimiter (fee rate scale based on amount) only applied when fee_mode.fees_on_input
-  // (a.k.a TradeDirection::QuoteToBase + CollectFeeMode::QuoteToken)
-  // For the rest of the time, the fee rate is not dependent on amount.
-  const tradeFeeNumerator = getTotalTradingFeeFromIncludedFeeAmount(
+  const tradeFeeNumerator = getTotalTradingFeeNumerator(
     poolState.poolFees,
     currentPoint,
     poolState.activationPoint,
-    amountIn,
-    tradeDirection,
     maxFeeNumerator,
-    poolState.poolFees.initSqrtPrice,
     poolState.sqrtPrice,
   );
 
@@ -213,14 +205,11 @@ export function getSwapResultFromPartialInput(
 
   const maxFeeNumerator = getMaxFeeNumerator(poolState.feeVersion);
 
-  const tradeFeeNumerator = getTotalTradingFeeFromIncludedFeeAmount(
+  const tradeFeeNumerator = getTotalTradingFeeNumerator(
     poolState.poolFees,
     currentPoint,
     poolState.activationPoint,
-    amountIn,
-    tradeDirection,
     maxFeeNumerator,
-    poolState.poolFees.initSqrtPrice,
     poolState.sqrtPrice,
   );
 
@@ -258,17 +247,6 @@ export function getSwapResultFromPartialInput(
     actualAmountIn = actualAmountIn.sub(amountLeft);
 
     if (feeMode.feesOnInput) {
-      const tradeFeeNumerator = getTotalTradingFeeFromExcludedFeeAmount(
-        poolState.poolFees,
-        currentPoint,
-        poolState.activationPoint,
-        actualAmountIn,
-        tradeDirection,
-        maxFeeNumerator,
-        poolState.poolFees.initSqrtPrice,
-        poolState.sqrtPrice,
-      );
-
       const { includedFeeAmount, feeAmount } = getIncludedFeeAmount(
         tradeFeeNumerator,
         actualAmountIn,
@@ -356,22 +334,18 @@ export function getSwapResultFromExactOutput(
 
   const maxFeeNumerator = getMaxFeeNumerator(poolState.feeVersion);
 
+  const tradeFeeNumerator = getTotalTradingFeeNumerator(
+    poolState.poolFees,
+    currentPoint,
+    poolState.activationPoint,
+    maxFeeNumerator,
+    poolState.sqrtPrice,
+  );
+
   let includedFeeAmountOut: BN;
   if (feeMode.feesOnInput) {
     includedFeeAmountOut = amountOut;
   } else {
-    const tradeFeeNumerator = getTotalTradingFeeFromExcludedFeeAmount(
-      poolState.poolFees,
-      currentPoint,
-      poolState.activationPoint,
-      amountOut,
-      tradeDirection,
-      maxFeeNumerator,
-      poolState.poolFees.initSqrtPrice,
-
-      poolState.sqrtPrice,
-    );
-
     const { includedFeeAmount, feeAmount } = getIncludedFeeAmount(
       tradeFeeNumerator,
       amountOut,
@@ -403,17 +377,6 @@ export function getSwapResultFromExactOutput(
 
   let includedFeeInputAmount: BN;
   if (feeMode.feesOnInput) {
-    const tradeFeeNumerator = getTotalTradingFeeFromExcludedFeeAmount(
-      poolState.poolFees,
-      currentPoint,
-      poolState.activationPoint,
-      inputAmount,
-      tradeDirection,
-      maxFeeNumerator,
-      poolState.poolFees.initSqrtPrice,
-      poolState.sqrtPrice,
-    );
-
     const { includedFeeAmount, feeAmount } = getIncludedFeeAmount(
       tradeFeeNumerator,
       inputAmount,

@@ -1,12 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPool,
-  getPosition,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import {
   ExtensionType,
@@ -28,7 +20,18 @@ import {
   MIN_SQRT_PRICE,
   PoolFeesParams,
 } from "../src";
-import { DECIMALS, U64_MAX } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  getPool,
+  getPosition,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+  U64_MAX,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -48,28 +51,24 @@ describe("Lock Postion", () => {
   describe.each(poolModes)(
     "Lock Position with SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: Keypair;
       let tokenX: PublicKey;
       let tokenY: PublicKey;
       let ammInstance: CpAmm;
 
-      beforeEach(async () => {
-        context = await startTest();
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          false,
-        );
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
+        const prepareContext = setupTestContext(svm, root, false);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Lock Position", async () => {
@@ -129,22 +128,11 @@ describe("Lock Postion", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
         // add liquidity
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -176,9 +164,7 @@ describe("Lock Postion", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [
-          creator,
-        ]);
+        executeTransaction(svm, addLiquidityTx, [creator]);
 
         // lock position
         const liquidityToLock = positionState.unlockedLiquidity.div(new BN(2));
@@ -214,10 +200,7 @@ describe("Lock Postion", () => {
         const lockPositionTx =
           await ammInstance.lockPosition(lockPositionParams);
 
-        await executeTransaction(context.banksClient, lockPositionTx, [
-          creator,
-          vestingAccount,
-        ]);
+        executeTransaction(svm, lockPositionTx, [creator, vestingAccount]);
       });
     },
   );
@@ -225,30 +208,25 @@ describe("Lock Postion", () => {
   describe.each(poolModes)(
     "Lock position with Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let creator: Keypair;
       let tokenX: PublicKey;
       let tokenY: PublicKey;
       let ammInstance: CpAmm;
 
-      beforeEach(async () => {
-        context = await startTest();
+      beforeEach(() => {
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
         const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          true,
-          extensions,
-        );
+        const prepareContext = setupTestContext(svm, root, true, extensions);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
       });
 
       it("Lock position", async () => {
@@ -309,22 +287,11 @@ describe("Lock Postion", () => {
           position,
         } = await ammInstance.createCustomPool(params);
 
-        await executeTransaction(context.banksClient, transaction, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, transaction, [payer, positionNft]);
 
         // add liquidity
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const positionState = await getPosition(
-          context.banksClient,
-          ammInstance._program,
-          position,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const positionState = getPosition(svm, ammInstance._program, position);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -356,9 +323,7 @@ describe("Lock Postion", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [
-          creator,
-        ]);
+        executeTransaction(svm, addLiquidityTx, [creator]);
 
         // lock position
         const liquidityToLock = positionState.unlockedLiquidity.div(new BN(2));
@@ -394,10 +359,7 @@ describe("Lock Postion", () => {
         const lockPositionTx =
           await ammInstance.lockPosition(lockPositionParams);
 
-        await executeTransaction(context.banksClient, lockPositionTx, [
-          creator,
-          vestingAccount,
-        ]);
+        executeTransaction(svm, lockPositionTx, [creator, vestingAccount]);
       });
     },
   );

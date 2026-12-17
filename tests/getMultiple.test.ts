@@ -1,22 +1,23 @@
-import { ProgramTestContext } from "solana-bankrun";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import BN from "bn.js";
+import { CpAmm } from "../src";
 import {
-  attachBanksClient,
+  createAndFundWallet,
   createDynamicConfig,
   createOperator,
   createPool,
+  createSvmConnection,
   encodePermissions,
+  initializeSVM,
+  LiteSVM,
   LOCAL_ADMIN_KEYPAIR,
   OperatorPermission,
   setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
-import { CpAmm } from "../src";
+} from "./helpers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 describe("getMultipleConfigs / getMultiplePools / getMultiplePositions", () => {
-  let context: ProgramTestContext;
+  let svm: LiteSVM;
   let ammInstance: CpAmm;
   let configs: PublicKey[];
   let pools: PublicKey[];
@@ -24,18 +25,13 @@ describe("getMultipleConfigs / getMultiplePools / getMultiplePositions", () => {
   let tokenAMints: PublicKey[];
 
   beforeEach(async () => {
-    context = await startTest();
-    const prepareContext = await setupTestContext(
-      context.banksClient,
-      context.payer,
-      false,
-    );
+    svm = initializeSVM();
+    const root = createAndFundWallet(svm);
+    const prepareContext = setupTestContext(svm, root, false);
 
-    const connection = new Connection(clusterApiUrl("devnet"));
-    ammInstance = new CpAmm(connection);
-    attachBanksClient(ammInstance._program, context.banksClient);
+    ammInstance = new CpAmm(createSvmConnection(svm));
 
-    await createOperator(context.banksClient, ammInstance._program, {
+    await createOperator(svm, ammInstance._program, {
       admin: LOCAL_ADMIN_KEYPAIR,
       whitelistAddress: LOCAL_ADMIN_KEYPAIR.publicKey,
       permission: encodePermissions([OperatorPermission.CreateConfigKey]),
@@ -44,7 +40,7 @@ describe("getMultipleConfigs / getMultiplePools / getMultiplePositions", () => {
     for (const index of [1, 2]) {
       configs.push(
         await createDynamicConfig(
-          context.banksClient,
+          svm,
           ammInstance._program,
           LOCAL_ADMIN_KEYPAIR,
           new BN(index),
@@ -56,7 +52,7 @@ describe("getMultipleConfigs / getMultiplePools / getMultiplePositions", () => {
     // user holds both rewardMint and tokenBMint, so it can fund a second pool
     tokenAMints = [prepareContext.tokenAMint, prepareContext.rewardMint];
     const first = await createPool(
-      context.banksClient,
+      svm,
       ammInstance,
       prepareContext.payer,
       prepareContext.poolCreator,
@@ -64,7 +60,7 @@ describe("getMultipleConfigs / getMultiplePools / getMultiplePositions", () => {
       prepareContext.tokenBMint,
     );
     const second = await createPool(
-      context.banksClient,
+      svm,
       ammInstance,
       prepareContext.user,
       prepareContext.poolCreator,

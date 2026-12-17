@@ -244,19 +244,6 @@ export function calculateBtoAFromAmountOutForCompoundingLiquidity(
 }
 
 /**
- * Returns the current pool reserves for compounding liquidity.
- * @param tokenAAmount - Amount of token A in the pool (BN)
- * @param tokenBAmount - Amount of token B in the pool (BN)
- * @returns {[BN, BN]} A tuple of reserve amounts [tokenAAmount, tokenBAmount]
- */
-export function getReservesAmountForCompoundingLiquidity(
-  tokenAAmount: BN,
-  tokenBAmount: BN,
-): [BN, BN] {
-  return [tokenAAmount, tokenBAmount];
-}
-
-/**
  * Calculates the next sqrt price from the current reserves for a compounding pool.
  * Formula: sqrtPrice = sqrt((tokenBAmount << 128) / tokenAAmount)
  * @param tokenAAmount - Amount of token A in the pool (BN)

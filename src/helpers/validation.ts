@@ -7,11 +7,8 @@ import {
   PoolFeesParams,
 } from "../types";
 import {
-  getFeeNumeratorFromIncludedFeeAmount,
   getMaxBaseFeeNumerator,
   getFeeTimeMinBaseFeeNumerator,
-  isNonZeroRateLimiter,
-  isZeroRateLimiter,
   getFeeMarketCapMinBaseFeeNumerator,
   getBaseFeeHandlerFromBorshData,
 } from "../math/poolFees";
@@ -22,8 +19,6 @@ import {
   DEAD_LIQUIDITY,
   CURRENT_POOL_VERSION,
   FEE_DENOMINATOR,
-  MAX_RATE_LIMITER_DURATION_IN_SECONDS,
-  MAX_RATE_LIMITER_DURATION_IN_SLOTS,
   MAX_REWARD_DURATION,
   MAX_SQRT_PRICE,
   MIN_FEE_NUMERATOR,
@@ -32,10 +27,8 @@ import {
   NUM_REWARDS,
   SPLIT_POSITION_DENOMINATOR,
   U24_MAX,
-  U64_MAX,
 } from "../constants";
-import { toNumerator } from "../math";
-import { getMaxFeeBps, getMaxFeeNumerator } from "../math";
+import { getMaxFeeNumerator } from "../math";
 import {
   AmountIsZeroError,
   ExceedMaxFeeBpsError,
@@ -222,158 +215,22 @@ export function validateFeeMarketCapBaseFeeIsStatic(
 /**
  * Validate rate limiter parameters
  * @param cliffFeeNumerator - Cliff fee numerator
- * @param feeIncrementBps - Fee increment bps
- * @param maxLimiterDuration - Max limiter duration
- * @param referenceAmount - Reference amount
- * @param collectFeeMode - Collect fee mode
- * @param activationType - Activation type (slot or timestamp)
+ * @param feeVersion - Fee version
  * @returns Validation result
  */
 export function validateFeeRateLimiter(
   cliffFeeNumerator: BN,
-  feeIncrementBps: number,
-  maxFeeBps: number,
-  maxLimiterDuration: number,
-  referenceAmount: BN,
-  collectFeeMode: CollectFeeMode,
-  activationType: ActivationType,
   feeVersion: number,
 ): boolean {
-  // can only be applied in OnlyB collect fee mode
-  if (collectFeeMode !== CollectFeeMode.OnlyB) {
-    throw new InvalidFeeRateLimiterError(
-      "Rate limiter can only be applied in OnlyB collect fee mode",
-    );
-  }
-
-  // max_fee_numerator_from_bps = to_numerator(maxFeeBps, FEE_DENOMINATOR)
-  const maxFeeNumeratorFromBps = toNumerator(
-    new BN(maxFeeBps),
-    new BN(FEE_DENOMINATOR),
-  );
-
-  // cliff_fee_numerator >= MIN_FEE_NUMERATOR && cliff_fee_numerator <= max_fee_numerator_from_bps
   if (
     cliffFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR)) ||
-    cliffFeeNumerator.gt(maxFeeNumeratorFromBps)
+    cliffFeeNumerator.gt(getMaxFeeNumerator(feeVersion))
   ) {
     throw new InvalidFeeRateLimiterError(
       "cliffFeeNumerator out of valid range",
     );
   }
-
-  // is_zero_rate_limiter
-  if (
-    isZeroRateLimiter(
-      referenceAmount,
-      maxLimiterDuration,
-      maxFeeBps,
-      feeIncrementBps,
-    )
-  ) {
-    return true;
-  }
-
-  if (
-    !isNonZeroRateLimiter(
-      referenceAmount,
-      maxLimiterDuration,
-      maxFeeBps,
-      feeIncrementBps,
-    )
-  ) {
-    throw new InvalidFeeRateLimiterError();
-  }
-
-  // max_limiter_duration = match activation_type
-  const maxLimiterDurationLimit =
-    activationType === ActivationType.Slot
-      ? new BN(MAX_RATE_LIMITER_DURATION_IN_SLOTS)
-      : new BN(MAX_RATE_LIMITER_DURATION_IN_SECONDS);
-
-  if (new BN(maxLimiterDuration).gt(maxLimiterDurationLimit)) {
-    throw new InvalidFeeRateLimiterError(
-      "maxLimiterDuration exceeds limit for activation type",
-    );
-  }
-
-  // fee_increment_numerator = to_numerator(feeIncrementBps, FEE_DENOMINATOR)
-  const feeIncrementNumerator = toNumerator(
-    new BN(feeIncrementBps),
-    new BN(FEE_DENOMINATOR),
-  );
-  if (feeIncrementNumerator.gte(new BN(FEE_DENOMINATOR))) {
-    throw new InvalidFeeRateLimiterError(
-      "feeIncrementNumerator must be less than FEE_DENOMINATOR",
-    );
-  }
-
-  if (maxFeeBps > getMaxFeeBps(feeVersion)) {
-    throw new ExceedMaxFeeBpsError();
-  }
-
-  // validate max fee (more amount, then more fee)
-  const minFeeNumerator = getFeeNumeratorFromIncludedFeeAmount(
-    new BN(0),
-    referenceAmount,
-    cliffFeeNumerator,
-    maxFeeBps,
-    feeIncrementBps,
-  );
-  const maxFeeNumeratorFromAmount = getFeeNumeratorFromIncludedFeeAmount(
-    U64_MAX,
-    referenceAmount,
-    cliffFeeNumerator,
-    maxFeeBps,
-    feeIncrementBps,
-  );
-
-  if (
-    minFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR)) ||
-    maxFeeNumeratorFromAmount.gt(getMaxFeeNumerator(feeVersion))
-  ) {
-    throw new InvalidFeeRateLimiterError("Fee numerator out of valid range");
-  }
-
   return true;
-}
-
-/**
- * Validates whether the rate limiter base fee is static based on the current and activation points, as well as the maxLimiterDuration and referenceAmount.
- * @param currentPoint - The current point as BN.
- * @param activationPoint - The activation point as BN.
- * @param maxLimiterDuration - The max limiter duration as number.
- * @param referenceAmount - The reference amount as BN.
- * @param maxFeeBps - The max fee in basis points as number.
- * @param feeIncrementBps - The fee increment in basis points as number.
- * @returns True if the base fee is static, otherwise false.
- */
-export function validateFeeRateLimiterBaseFeeIsStatic(
-  currentPoint: BN,
-  activationPoint: BN,
-  maxLimiterDuration: number,
-  referenceAmount: BN,
-  maxFeeBps: number,
-  feeIncrementBps: number,
-): boolean {
-  // if the rate limiter is zero, return true
-  if (
-    isZeroRateLimiter(
-      referenceAmount,
-      maxLimiterDuration,
-      maxFeeBps,
-      feeIncrementBps,
-    )
-  ) {
-    return true;
-  }
-
-  // last_effective_rate_limiter_point = activationPoint + maxLimiterDuration
-  const lastEffectiveRateLimiterPoint = activationPoint.add(
-    new BN(maxLimiterDuration),
-  );
-
-  return currentPoint.gt(lastEffectiveRateLimiterPoint);
 }
 
 /**

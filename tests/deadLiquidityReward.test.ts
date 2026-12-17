@@ -1,16 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  advanceTimeBy,
-  attachBanksClient,
-  createPool,
-  executeTransaction,
-  expectProgramError,
-  getBalance,
-  getPool,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import {
   getAssociatedTokenAddressSync,
   TOKEN_PROGRAM_ID,
@@ -23,6 +11,19 @@ import {
   derivePositionNftAccount,
   getTokenProgram,
 } from "../src";
+import {
+  advanceTimeBy,
+  createAndFundWallet,
+  createPool,
+  createSvmConnection,
+  executeTransaction,
+  expectProgramError,
+  getBalance,
+  getPool,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+} from "./helpers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 const REWARD_INDEX = 0;
@@ -30,7 +31,7 @@ const REWARD_DURATION = 24 * 60 * 60; // 1 day
 const REWARD_AMOUNT = new BN(REWARD_DURATION * 1000);
 
 describe("Dead liquidity reward (compounding fee mode)", () => {
-  let context: ProgramTestContext;
+  let svm: LiteSVM;
   let payer: Keypair;
   let creator: Keypair;
   let funder: Keypair;
@@ -39,13 +40,10 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
   let rewardMint: PublicKey;
   let ammInstance: CpAmm;
 
-  beforeEach(async () => {
-    context = await startTest();
-    const prepareContext = await setupTestContext(
-      context.banksClient,
-      context.payer,
-      false,
-    );
+  beforeEach(() => {
+    svm = initializeSVM();
+    const root = createAndFundWallet(svm);
+    const prepareContext = setupTestContext(svm, root, false);
 
     payer = prepareContext.payer;
     creator = prepareContext.poolCreator;
@@ -54,9 +52,7 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
     tokenBMint = prepareContext.tokenBMint;
     rewardMint = prepareContext.rewardMint;
 
-    const connection = new Connection(clusterApiUrl("devnet"));
-    ammInstance = new CpAmm(connection);
-    attachBanksClient(ammInstance._program, context.banksClient);
+    ammInstance = new CpAmm(createSvmConnection(svm));
   });
 
   const funderRewardAta = () =>
@@ -75,7 +71,7 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
     positionNft: PublicKey;
   }> {
     const { pool, position, positionNft } = await createPool(
-      context.banksClient,
+      svm,
       ammInstance,
       payer,
       creator,
@@ -94,14 +90,11 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
       creator: creator.publicKey,
       rewardMintProgram: TOKEN_PROGRAM_ID,
     });
-    await executeTransaction(context.banksClient, initRewardTx, [
-      payer,
-      creator,
-    ]);
+    executeTransaction(svm, initRewardTx, [payer, creator]);
 
-    const rewardVault = (
-      await getPool(context.banksClient, ammInstance._program, pool)
-    ).rewardInfos[REWARD_INDEX].vault;
+    const rewardVault = getPool(svm, ammInstance._program, pool).rewardInfos[
+      REWARD_INDEX
+    ].vault;
 
     const fundRewardTx = await ammInstance.fundReward({
       rewardIndex: REWARD_INDEX,
@@ -113,7 +106,7 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
       rewardVault,
       rewardMintProgram: TOKEN_PROGRAM_ID,
     });
-    await executeTransaction(context.banksClient, fundRewardTx, [funder]);
+    executeTransaction(svm, fundRewardTx, [funder]);
 
     return { pool, position, positionNft };
   }
@@ -123,11 +116,7 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
     position: PublicKey,
     positionNft: PublicKey,
   ) {
-    const poolState = await getPool(
-      context.banksClient,
-      ammInstance._program,
-      pool,
-    );
+    const poolState = getPool(svm, ammInstance._program, pool);
     const tx = await ammInstance.removeAllLiquidity({
       owner: creator.publicKey,
       pool,
@@ -144,7 +133,7 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
       vestings: [],
       currentPoint: new BN(0),
     });
-    await executeTransaction(context.banksClient, tx, [creator]);
+    executeTransaction(svm, tx, [creator]);
   }
 
   it("funder recovers the dead-liquidity reward after the last LP exits", async () => {
@@ -155,33 +144,24 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
     await removeAllLiquidity(pool, position, positionNft);
 
     // only the permanent dead liquidity remains in the pool
-    const afterExit = await getPool(
-      context.banksClient,
-      ammInstance._program,
-      pool,
-    );
+    const afterExit = getPool(svm, ammInstance._program, pool);
     expect(afterExit.liquidity.eq(DEAD_LIQUIDITY)).toBe(true);
 
     // warp past the reward campaign so everything has accrued
-    await advanceTimeBy(context, REWARD_DURATION + 1);
+    advanceTimeBy(svm, REWARD_DURATION + 1);
 
     const rewardVault = afterExit.rewardInfos[REWARD_INDEX].vault;
-    const funderBefore = await getBalance(
-      context.banksClient,
-      funderRewardAta(),
-    );
+    const funderBefore = getBalance(svm, funderRewardAta());
 
     const withdrawTx = await ammInstance.withdrawDeadLiquidityReward({
       rewardIndex: REWARD_INDEX,
       pool,
       funder: funder.publicKey,
     });
-    await executeTransaction(context.banksClient, withdrawTx, [funder]);
+    executeTransaction(svm, withdrawTx, [funder]);
 
-    const recovered = (
-      await getBalance(context.banksClient, funderRewardAta())
-    ).sub(funderBefore);
-    const vaultResidual = await getBalance(context.banksClient, rewardVault);
+    const recovered = getBalance(svm, funderRewardAta()).sub(funderBefore);
+    const vaultResidual = getBalance(svm, rewardVault);
 
     expect(recovered.gtn(0)).toBe(true);
     expect(vaultResidual.eqn(0)).toBe(true);
@@ -190,35 +170,29 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
   it("funder can withdraw dead-liquidity reward mid-campaign and the checkpoint advances", async () => {
     const { pool } = await setupFundedRewardPool(CollectFeeMode.Compounding);
 
-    await advanceTimeBy(context, REWARD_DURATION / 2);
+    advanceTimeBy(svm, REWARD_DURATION / 2);
 
-    const funderBefore = await getBalance(
-      context.banksClient,
-      funderRewardAta(),
-    );
+    const funderBefore = getBalance(svm, funderRewardAta());
     const withdrawTx = await ammInstance.withdrawDeadLiquidityReward({
       rewardIndex: REWARD_INDEX,
       pool,
       funder: funder.publicKey,
     });
-    await executeTransaction(context.banksClient, withdrawTx, [funder]);
+    executeTransaction(svm, withdrawTx, [funder]);
 
-    const funderAfter = await getBalance(
-      context.banksClient,
-      funderRewardAta(),
-    );
+    const funderAfter = getBalance(svm, funderRewardAta());
     expect(funderAfter.gt(funderBefore)).toBe(true);
 
-    const checkpoint = (
-      await getPool(context.banksClient, ammInstance._program, pool)
-    ).rewardInfos[REWARD_INDEX].deadLiquidityRewardCheckpoint;
+    const checkpoint = getPool(svm, ammInstance._program, pool).rewardInfos[
+      REWARD_INDEX
+    ].deadLiquidityRewardCheckpoint;
     expect(checkpoint.gtn(0)).toBe(true);
   });
 
   it("withdrawDeadLiquidityReward fails on a non-compounding pool", async () => {
     const { pool } = await setupFundedRewardPool(CollectFeeMode.BothToken);
 
-    await advanceTimeBy(context, REWARD_DURATION + 1);
+    advanceTimeBy(svm, REWARD_DURATION + 1);
 
     // InvalidCollectFeeMode = 6017 = 0x1781
     await expectProgramError(async () => {
@@ -227,7 +201,7 @@ describe("Dead liquidity reward (compounding fee mode)", () => {
         pool,
         funder: funder.publicKey,
       });
-      await executeTransaction(context.banksClient, tx, [funder]);
+      executeTransaction(svm, tx, [funder]);
     }, "0x1781");
   });
 });

@@ -1,11 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPool,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
@@ -23,7 +16,17 @@ import {
   PoolFeesParams,
   SwapParams,
 } from "../src";
-import { DECIMALS, U64_MAX } from "./bankrun-utils";
+import {
+  createAndFundWallet,
+  createSvmConnection,
+  DECIMALS,
+  executeTransaction,
+  getPool,
+  initializeSVM,
+  LiteSVM,
+  setupTestContext,
+  U64_MAX,
+} from "./helpers";
 import { beforeEach, describe, it, expect } from "vitest";
 
 const poolModes = [
@@ -43,7 +46,7 @@ describe("getQuote", () => {
   describe.each(poolModes)(
     "Concentrated liquidity pool (BothToken) ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
-      let context: ProgramTestContext;
+      let svm: LiteSVM;
       let payer: Keypair;
       let ammInstance: CpAmm;
       let pool: PublicKey;
@@ -51,19 +54,15 @@ describe("getQuote", () => {
       let positionNft: Keypair;
 
       beforeEach(async () => {
-        context = await startTest();
-        const prepareContext = await setupTestContext(
-          context.banksClient,
-          context.payer,
-          false,
-        );
+        svm = initializeSVM();
+        const root = createAndFundWallet(svm);
+        const prepareContext = setupTestContext(svm, root, false);
 
         payer = prepareContext.payer;
         const creator = prepareContext.poolCreator;
         const tokenX = prepareContext.tokenAMint;
         const tokenY = prepareContext.tokenBMint;
-        const connection = new Connection(clusterApiUrl("devnet"));
-        ammInstance = new CpAmm(connection);
+        ammInstance = new CpAmm(createSvmConnection(svm));
 
         const baseFee = getBaseFeeParams({
           baseFeeMode: BaseFeeMode.FeeTimeSchedulerLinear,
@@ -120,16 +119,9 @@ describe("getQuote", () => {
         pool = createResult.pool;
         position = createResult.position;
 
-        await executeTransaction(context.banksClient, createResult.tx, [
-          payer,
-          positionNft,
-        ]);
+        executeTransaction(svm, createResult.tx, [payer, positionNft]);
 
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
+        const poolState = getPool(svm, ammInstance._program, pool);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
           inAmount: new BN(1000 * 10 ** DECIMALS),
           isTokenA: true,
@@ -161,16 +153,12 @@ describe("getQuote", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+        executeTransaction(svm, addLiquidityTx, [payer]);
       });
 
       it("quotes A-to-B swap with valid output and fees", async () => {
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const clock = await context.banksClient.getClock();
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const clock = svm.getClock();
         const currentTime = Number(clock.unixTimestamp);
         const currentSlot = Number(clock.slot);
 
@@ -208,19 +196,14 @@ describe("getQuote", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
         };
         const swapTx = await ammInstance.swap(swapParams);
-        await executeTransaction(context.banksClient, swapTx, [payer]);
+        executeTransaction(svm, swapTx, [payer]);
       });
 
       it("quotes B-to-A swap with valid output and fees", async () => {
-        const poolState = await getPool(
-          context.banksClient,
-          ammInstance._program,
-          pool,
-        );
-        const clock = await context.banksClient.getClock();
+        const poolState = getPool(svm, ammInstance._program, pool);
+        const clock = svm.getClock();
         const currentTime = Number(clock.unixTimestamp);
         const currentSlot = Number(clock.slot);
 
@@ -254,16 +237,15 @@ describe("getQuote", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
-          poolState,
         };
         const swapTx = await ammInstance.swap(swapParams);
-        await executeTransaction(context.banksClient, swapTx, [payer]);
+        executeTransaction(svm, swapTx, [payer]);
       });
     },
   );
 
   describe("Compounding liquidity pool", () => {
-    let context: ProgramTestContext;
+    let svm: LiteSVM;
     let payer: Keypair;
     let ammInstance: CpAmm;
     let pool: PublicKey;
@@ -271,18 +253,14 @@ describe("getQuote", () => {
     let positionNft: Keypair;
 
     beforeEach(async () => {
-      context = await startTest();
-      const prepareContext = await setupTestContext(
-        context.banksClient,
-        context.payer,
-        false,
-      );
+      svm = initializeSVM();
+      const root = createAndFundWallet(svm);
+      const prepareContext = setupTestContext(svm, root, false);
 
       payer = prepareContext.payer;
       const tokenX = prepareContext.tokenAMint;
       const tokenY = prepareContext.tokenBMint;
-      const connection = new Connection(clusterApiUrl("devnet"));
-      ammInstance = new CpAmm(connection);
+      ammInstance = new CpAmm(createSvmConnection(svm));
 
       const baseFee = getBaseFeeParams({
         baseFeeMode: BaseFeeMode.FeeTimeSchedulerLinear,
@@ -339,16 +317,9 @@ describe("getQuote", () => {
       pool = createResult.pool;
       position = createResult.position;
 
-      await executeTransaction(context.banksClient, createResult.tx, [
-        payer,
-        positionNft,
-      ]);
+      executeTransaction(svm, createResult.tx, [payer, positionNft]);
 
-      const poolState = await getPool(
-        context.banksClient,
-        ammInstance._program,
-        pool,
-      );
+      const poolState = getPool(svm, ammInstance._program, pool);
       const { liquidityDelta } = await ammInstance.getDepositQuote({
         inAmount: new BN(1000 * 10 ** DECIMALS),
         isTokenA: true,
@@ -379,16 +350,12 @@ describe("getQuote", () => {
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
       };
       const addLiquidityTx = await ammInstance.addLiquidity(addLiquidityParams);
-      await executeTransaction(context.banksClient, addLiquidityTx, [payer]);
+      executeTransaction(svm, addLiquidityTx, [payer]);
     });
 
     it("quotes A-to-B swap with compounding fees", async () => {
-      const poolState = await getPool(
-        context.banksClient,
-        ammInstance._program,
-        pool,
-      );
-      const clock = await context.banksClient.getClock();
+      const poolState = getPool(svm, ammInstance._program, pool);
+      const clock = svm.getClock();
       const currentTime = Number(clock.unixTimestamp);
       const currentSlot = Number(clock.slot);
 
@@ -423,19 +390,14 @@ describe("getQuote", () => {
         tokenAProgram: getTokenProgram(poolState.tokenAFlag),
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         referralTokenAccount: null,
-        poolState,
       };
       const swapTx = await ammInstance.swap(swapParams);
-      await executeTransaction(context.banksClient, swapTx, [payer]);
+      executeTransaction(svm, swapTx, [payer]);
     });
 
     it("quotes B-to-A swap with compounding fees", async () => {
-      const poolState = await getPool(
-        context.banksClient,
-        ammInstance._program,
-        pool,
-      );
-      const clock = await context.banksClient.getClock();
+      const poolState = getPool(svm, ammInstance._program, pool);
+      const clock = svm.getClock();
       const currentTime = Number(clock.unixTimestamp);
       const currentSlot = Number(clock.slot);
 
@@ -469,10 +431,9 @@ describe("getQuote", () => {
         tokenAProgram: getTokenProgram(poolState.tokenAFlag),
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         referralTokenAccount: null,
-        poolState,
       };
       const swapTx = await ammInstance.swap(swapParams);
-      await executeTransaction(context.banksClient, swapTx, [payer]);
+      executeTransaction(svm, swapTx, [payer]);
     });
   });
 });

@@ -1,12 +1,4 @@
-import { ProgramTestContext } from "solana-bankrun";
-import {
-  executeTransaction,
-  getPool,
-  getPosition,
-  setupTestContext,
-  startTest,
-} from "./bankrun-utils/common";
-import { clusterApiUrl, Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
@@ -25,7 +17,18 @@ import {
   MIN_SQRT_PRICE,
   PoolFeesParams,
 } from "../src";
-import { DECIMALS, U64_MAX } from "./bankrun-utils";
+import {
+  DECIMALS,
+  LiteSVM,
+  U64_MAX,
+  createAndFundWallet,
+  createSvmConnection,
+  executeTransaction,
+  getPool,
+  getPosition,
+  initializeSVM,
+  setupTestContext,
+} from "./helpers";
 import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
@@ -44,27 +47,23 @@ const poolModes = [
 describe.each(poolModes)(
   "Merge position ($label)",
   ({ collectFeeMode, compoundingFeeBps }) => {
-    let context: ProgramTestContext;
+    let svm: LiteSVM;
     let payer: Keypair;
     let creator: Keypair;
     let tokenX: PublicKey;
     let tokenY: PublicKey;
     let ammInstance: CpAmm;
 
-    beforeEach(async () => {
-      context = await startTest();
-      const prepareContext = await setupTestContext(
-        context.banksClient,
-        context.payer,
-        false,
-      );
+    beforeEach(() => {
+      svm = initializeSVM();
+      const root = createAndFundWallet(svm);
+      const prepareContext = setupTestContext(svm, root, false);
 
       creator = prepareContext.poolCreator;
       payer = prepareContext.payer;
       tokenX = prepareContext.tokenAMint;
       tokenY = prepareContext.tokenBMint;
-      const connection = new Connection(clusterApiUrl("devnet"));
-      ammInstance = new CpAmm(connection);
+      ammInstance = new CpAmm(createSvmConnection(svm));
     });
 
     it("Success merge two position", async () => {
@@ -125,17 +124,10 @@ describe.each(poolModes)(
         position,
       } = await ammInstance.createCustomPool(params);
 
-      await executeTransaction(context.banksClient, transaction, [
-        payer,
-        positionNft,
-      ]);
+      executeTransaction(svm, transaction, [payer, positionNft]);
 
       // add liquidity
-      const poolState = await getPool(
-        context.banksClient,
-        ammInstance._program,
-        pool,
-      );
+      const poolState = getPool(svm, ammInstance._program, pool);
       const { liquidityDelta } = await ammInstance.getDepositQuote({
         inAmount: new BN(1000 * 10 ** DECIMALS),
         isTokenA: true,
@@ -166,7 +158,7 @@ describe.each(poolModes)(
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
       };
       const addLiquidityTx = await ammInstance.addLiquidity(addLiquidityParams);
-      await executeTransaction(context.banksClient, addLiquidityTx, [creator]);
+      executeTransaction(svm, addLiquidityTx, [creator]);
 
       // create position 2
 
@@ -180,10 +172,7 @@ describe.each(poolModes)(
       };
       const createPositionTx =
         await ammInstance.createPosition(createPositionParams);
-      await executeTransaction(context.banksClient, createPositionTx, [
-        creator,
-        secondPositionNft,
-      ]);
+      executeTransaction(svm, createPositionTx, [creator, secondPositionNft]);
 
       // add liquidity position 2
       const secondPosition = derivePositionAddress(secondPositionNft.publicKey);
@@ -209,15 +198,11 @@ describe.each(poolModes)(
       const addLiquiditySecondPositionTx = await ammInstance.addLiquidity(
         addLiquidityParamsSecondPosition,
       );
-      await executeTransaction(
-        context.banksClient,
-        addLiquiditySecondPositionTx,
-        [creator],
-      );
+      executeTransaction(svm, addLiquiditySecondPositionTx, [creator]);
 
       // // merge two position
-      const secondPositionState = await getPosition(
-        context.banksClient,
+      const secondPositionState = getPosition(
+        svm,
         ammInstance._program,
         position,
       );
@@ -240,7 +225,7 @@ describe.each(poolModes)(
         currentPoint: new BN(0),
       });
 
-      await executeTransaction(context.banksClient, mergeTx, [creator]);
+      executeTransaction(svm, mergeTx, [creator]);
     });
   },
 );

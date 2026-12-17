@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## damm_v2_sdk [1.6.0]
+
+### Changed
+
+- Synced the IDL and program fixture to cp_amm 0.2.6. Tests run on LiteSVM, because solana-bankrun cannot run the 0.2.6 program.
+- Existing `BaseFeeMode.RateLimiter` pools charge `cliffFeeNumerator` as a flat base fee. Fee quotes for those pools no longer apply the rate-limiter fee increment.
+- **Breaking:** Removed the rate-limiter helpers `isZeroRateLimiter`, `isNonZeroRateLimiter`, `isRateLimiterApplied`, `getMaxIndex`, `getFeeNumeratorFromIncludedFeeAmount`, `getFeeNumeratorFromExcludedFeeAmount`, `getExcludedFeeAmountFromIncludedFeeAmount`, `getCheckedAmounts`, `getRateLimiterMinBaseFeeNumerator`, `getRateLimiterMaxBaseFeeNumerator`, `getRateLimiterParams`, `convertToRateLimiterSecondFactor`, and `parseRateLimiterSecondFactor`, and the constants `MAX_RATE_LIMITER_DURATION_IN_SECONDS` and `MAX_RATE_LIMITER_DURATION_IN_SLOTS`.
+- **Breaking:** `validateFeeRateLimiter` takes `(cliffFeeNumerator, feeVersion)` and only checks that `cliffFeeNumerator` is within the valid fee range. Removed `validateFeeRateLimiterBaseFeeIsStatic`.
+- **Breaking:** `BaseFeeHandler.getCurrentBaseFeeNumerator(currentPoint, activationPoint, initSqrtPrice, currentSqrtPrice)` replaces `getBaseFeeNumeratorFromIncludedFeeAmount` and `getBaseFeeNumeratorFromExcludedFeeAmount`, and `getTotalTradingFeeNumerator(poolFees, currentPoint, activationPoint, maxFeeNumerator, sqrtPrice)` replaces `getTotalTradingFeeFromIncludedFeeAmount` and `getTotalTradingFeeFromExcludedFeeAmount`. The trading fee no longer depends on the swap amount or direction.
+- **Breaking:** Removed `LiquidityHandler.getReservesAmount`, `getReservesAmountForCompoundingLiquidity`, and `getReservesAmountForConcentratedLiquidity`. cp_amm 0.2.6 removed its matching `get_reserves_amount`, which it used only to upgrade pools from layout version 0.
+- **Breaking:** Removed `poolState` from `SwapParams` and `Swap2Params`. `swap` and `swap2` no longer fetch the pool or add the instructions sysvar for rate-limiter pools.
+- `createPool`, `createCustomPool`, `createCustomPoolWithDynamicConfig`, `initializeReward`, and `initializeAndFundReward` pass each mint's access-registry token badge when one exists, else its legacy cp-amm token badge. Pool creation passes no token badge accounts when neither mint has a badge.
+
+### Added
+
+- `ACCESS_REGISTRY_PROGRAM_ID` and `deriveAccessRegistryTokenBadgeAddress` for access-registry token badges.
+
+### Fixed
+
+- `updateRewardDuration` and `updateRewardFunder` pass the signer's operator account when it exists, so operators can update rewards the pool creator cannot edit (`rewardIndex` = 1).
+
 ## damm_v2_sdk [1.5.1]
 
 ### Changed

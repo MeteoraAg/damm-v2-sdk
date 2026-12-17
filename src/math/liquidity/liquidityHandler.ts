@@ -20,7 +20,6 @@ import {
   calculateBtoAFromPartialAmountInForCompoundingLiquidity,
   calculateAtoBFromAmountOutForCompoundingLiquidity,
   calculateBtoAFromAmountOutForCompoundingLiquidity,
-  getReservesAmountForCompoundingLiquidity,
   getNextSqrtPriceForCompoundingLiquidity,
   getLiquidityDeltaFromAmountAForCompoundingLiquidity,
   getLiquidityDeltaFromAmountBForCompoundingLiquidity,
@@ -41,7 +40,6 @@ import {
   calculateBtoAFromPartialAmountInForConcentratedLiquidity,
   calculateAtoBFromAmountOutForConcentratedLiquidity,
   calculateBtoAFromAmountOutForConcentratedLiquidity,
-  getReservesAmountForConcentratedLiquidity,
   getAmountAFromLiquidityDeltaForConcentratedLiquidity,
   getAmountBFromLiquidityDeltaForConcentratedLiquidity,
   getLiquidityDeltaFromAmountAForConcentratedLiquidity,
@@ -110,13 +108,6 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
       this.tokenAAmount,
       this.tokenBAmount,
       amountOut,
-    );
-  }
-
-  getReservesAmount(): [BN, BN] {
-    return getReservesAmountForCompoundingLiquidity(
-      this.tokenAAmount,
-      this.tokenBAmount,
     );
   }
 
@@ -211,15 +202,6 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
       this.sqrtPrice,
       this.liquidity,
       amountOut,
-    );
-  }
-
-  getReservesAmount(): [BN, BN] {
-    return getReservesAmountForConcentratedLiquidity(
-      this.sqrtPrice,
-      this.sqrtMinPrice,
-      this.sqrtMaxPrice,
-      this.liquidity,
     );
   }
 

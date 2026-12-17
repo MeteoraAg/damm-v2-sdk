@@ -168,80 +168,32 @@ export function getTotalFeeNumerator(
 }
 
 /**
- * Gets the total trading fee from included fee amount
+ * Gets the total trading fee numerator, capped at maxFeeNumerator
  * @param poolFees - The pool fees
  * @param currentPoint - The current point
  * @param activationPoint - The activation point
- * @param includedFeeAmount - The included fee amount
- * @param tradeDirection - The trade direction
  * @param maxFeeNumerator - The max fee numerator
- * @returns The total trading fee from included fee amount
+ * @param sqrtPrice - The current sqrt price of the pool
+ * @returns The total trading fee numerator
  */
-export function getTotalTradingFeeFromIncludedFeeAmount(
+export function getTotalTradingFeeNumerator(
   poolFees: PoolFeesStruct,
   currentPoint: BN,
   activationPoint: BN,
-  includedFeeAmount: BN,
-  tradeDirection: TradeDirection,
   maxFeeNumerator: BN,
-  initSqrtPrice: BN,
-  currentSqrtPrice: BN,
+  sqrtPrice: BN,
 ): BN {
   const baseFeeHandler = getBaseFeeHandlerFromPodAlignedData(
     poolFees.baseFee.baseFeeInfo.data,
   );
 
-  // get the base fee numerator from the included fee amount
-  const baseFeeNumerator =
-    baseFeeHandler.getBaseFeeNumeratorFromIncludedFeeAmount(
-      currentPoint,
-      activationPoint,
-      tradeDirection,
-      includedFeeAmount,
-      initSqrtPrice,
-      currentSqrtPrice,
-    );
-
-  // get the total fee numerator, capped at maxFeeNumerator
-  return getTotalFeeNumerator(poolFees, baseFeeNumerator, maxFeeNumerator);
-}
-
-/**
- * Gets the total trading fee from excluded fee amount
- * @param poolFees - The pool fees
- * @param currentPoint - The current point
- * @param activationPoint - The activation point
- * @param excludedFeeAmount - The excluded fee amount
- * @param tradeDirection - The trade direction
- * @param maxFeeNumerator - The max fee numerator
- * @returns The total trading fee from excluded fee amount
- */
-export function getTotalTradingFeeFromExcludedFeeAmount(
-  poolFees: PoolFeesStruct,
-  currentPoint: BN,
-  activationPoint: BN,
-  excludedFeeAmount: BN,
-  tradeDirection: TradeDirection,
-  maxFeeNumerator: BN,
-  initSqrtPrice: BN,
-  currentSqrtPrice: BN,
-): BN {
-  const baseFeeHandler = getBaseFeeHandlerFromPodAlignedData(
-    poolFees.baseFee.baseFeeInfo.data,
+  const baseFeeNumerator = baseFeeHandler.getCurrentBaseFeeNumerator(
+    currentPoint,
+    activationPoint,
+    poolFees.initSqrtPrice,
+    sqrtPrice,
   );
 
-  // get the base fee numerator from the excluded fee amount
-  const baseFeeNumerator =
-    baseFeeHandler.getBaseFeeNumeratorFromExcludedFeeAmount(
-      currentPoint,
-      activationPoint,
-      tradeDirection,
-      excludedFeeAmount,
-      initSqrtPrice,
-      currentSqrtPrice,
-    );
-
-  // get the total fee numerator, capped at maxFeeNumerator
   return getTotalFeeNumerator(poolFees, baseFeeNumerator, maxFeeNumerator);
 }
 

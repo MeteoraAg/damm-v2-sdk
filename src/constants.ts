@@ -5,6 +5,10 @@ export const CP_AMM_PROGRAM_ID = new PublicKey(
   "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
 );
 
+export const ACCESS_REGISTRY_PROGRAM_ID = new PublicKey(
+  "regUFehW9oycnaV2auYyfqyYjKG1W1uLNT7rtUeemQr",
+);
+
 export const LIQUIDITY_SCALE = 128;
 export const TOTAL_REWARD_SCALE = 192;
 export const SCALE_OFFSET = 64;
@@ -45,9 +49,6 @@ export const U64_MODULUS = new BN(1).shln(64);
 export const U256_MODULUS = new BN(1).shln(256);
 export const U24_MAX = 16_777_215;
 export const U16_MAX = 65535;
-
-export const MAX_RATE_LIMITER_DURATION_IN_SECONDS = 43200; // 12 hours
-export const MAX_RATE_LIMITER_DURATION_IN_SLOTS = 108000; // 12 hours
 
 export const SPLIT_POSITION_DENOMINATOR = 1_000_000_000;
 

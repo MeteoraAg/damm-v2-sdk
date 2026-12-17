@@ -50,9 +50,6 @@ export const U256_MODULUS = new BN(1).shln(256);
 export const U24_MAX = 16_777_215;
 export const U16_MAX = 65535;
 
-export const MAX_RATE_LIMITER_DURATION_IN_SECONDS = 43200; // 12 hours
-export const MAX_RATE_LIMITER_DURATION_IN_SLOTS = 108000; // 12 hours
-
 export const SPLIT_POSITION_DENOMINATOR = 1_000_000_000;
 
 export const CURRENT_POOL_VERSION = 1;

@@ -353,38 +353,6 @@ export function calculateBtoAFromAmountOutForConcentratedLiquidity(
 }
 
 /**
- * Computes the reserves amount (tokenA, tokenB) for a concentrated liquidity position.
- * Equivalent to the Rust function `get_reserves_amount`.
- * @param sqrtPrice - The current sqrt price (BN)
- * @param sqrtMinPrice - The minimum sqrt price (BN)
- * @param sqrtMaxPrice - The maximum sqrt price (BN)
- * @param liquidity - The liquidity (BN)
- * @returns [reserveA: BN, reserveB: BN]
- */
-export function getReservesAmountForConcentratedLiquidity(
-  sqrtPrice: BN,
-  sqrtMinPrice: BN,
-  sqrtMaxPrice: BN,
-  liquidity: BN,
-): [BN, BN] {
-  const reserveA = getAmountAFromLiquidityDeltaForConcentratedLiquidity(
-    sqrtPrice,
-    sqrtMaxPrice,
-    liquidity,
-    Rounding.Up,
-  );
-
-  const reserveB = getAmountBFromLiquidityDeltaForConcentratedLiquidity(
-    sqrtMinPrice,
-    sqrtPrice,
-    liquidity,
-    Rounding.Up,
-  );
-
-  return [reserveA, reserveB];
-}
-
-/**
  * Gets the delta amount of token_b for given liquidity and price range. (get_delta_amount_b_unsigned)
  * @param lowerSqrtPrice - lower sqrt price (BN)
  * @param upperSqrtPrice - upper sqrt price (BN)

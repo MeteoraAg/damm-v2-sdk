@@ -846,19 +846,9 @@ export interface BaseFeeHandler {
     activationType: ActivationType,
     feeVersion: number,
   ): boolean;
-  getBaseFeeNumeratorFromIncludedFeeAmount(
+  getCurrentBaseFeeNumerator(
     currentPoint: BN,
     activationPoint: BN,
-    tradeDirection: TradeDirection,
-    includedFeeAmount: BN,
-    initSqrtPrice: BN,
-    currentSqrtPrice: BN,
-  ): BN;
-  getBaseFeeNumeratorFromExcludedFeeAmount(
-    currentPoint: BN,
-    activationPoint: BN,
-    tradeDirection: TradeDirection,
-    excludedFeeAmount: BN,
     initSqrtPrice: BN,
     currentSqrtPrice: BN,
   ): BN;
@@ -916,8 +906,6 @@ export interface LiquidityHandler {
   calculateAtoBFromAmountOut(amountOut: BN): SwapAmountFromOutput;
 
   calculateBtoAFromAmountOut(amountOut: BN): SwapAmountFromOutput;
-
-  getReservesAmount(): [BN, BN];
 
   getNextSqrtPrice(nextSqrtPrice: BN): BN;
 

@@ -18,16 +18,12 @@ import {
   DYNAMIC_FEE_REDUCTION_FACTOR_DEFAULT,
   FEE_DENOMINATOR,
   MAX_PRICE_CHANGE_BPS_DEFAULT,
-  MAX_RATE_LIMITER_DURATION_IN_SECONDS,
-  MAX_RATE_LIMITER_DURATION_IN_SLOTS,
-  MIN_FEE_NUMERATOR,
   ONE_Q64,
 } from "../constants";
-import { getMaxFeeBps, getMaxFeeNumerator } from "../math";
+import { getMaxFeeBps } from "../math";
 import Decimal from "decimal.js";
 import {
   encodeFeeMarketCapSchedulerParams,
-  encodeFeeRateLimiterParams,
   encodeFeeTimeSchedulerParams,
 } from "./feeCodec";
 
@@ -83,38 +79,6 @@ export function convertToFeeSchedulerSecondFactor(value: BN): number[] {
  */
 export function parseFeeSchedulerSecondFactor(secondFactor: number[]): BN {
   return new BN(Buffer.from(secondFactor), "le");
-}
-
-/**
- * Converts the value to a rate limiter second factor
- * @param maxLimiterDuration - The max limiter duration
- * @param maxFeeBps - The max fee in basis points
- * @returns The rate limiter second factor
- */
-export function convertToRateLimiterSecondFactor(
-  maxLimiterDuration: BN,
-  maxFeeBps: BN,
-): number[] {
-  const buffer1 = maxLimiterDuration.toArrayLike(Buffer, "le", 4); // maxLimiterDuration
-  const buffer2 = maxFeeBps.toArrayLike(Buffer, "le", 4); // maxFeeBps
-  const buffer = Buffer.concat([buffer1, buffer2]);
-  return Array.from(buffer);
-}
-
-/**
- * Parses the rate limiter second factor
- * @param secondFactor - The rate limiter second factor
- * @returns The rate limiter second factor
- */
-export function parseRateLimiterSecondFactor(secondFactor: number[]): {
-  maxLimiterDuration: number;
-  maxFeeBps: number;
-} {
-  const buffer = Buffer.from(secondFactor);
-  return {
-    maxLimiterDuration: buffer.readUInt32LE(0),
-    maxFeeBps: buffer.readUInt32LE(4),
-  };
 }
 
 /**
@@ -357,102 +321,6 @@ export function getFeeMarketCapSchedulerParams(
     schedulerExpirationDuration,
     reductionFactor,
     baseFeeMode,
-  );
-
-  return {
-    data: Array.from(data),
-  };
-}
-
-/**
- * Encodes rate limiter parameters.
- *
- * RateLimiter is deprecated for new configs and new pools. Keep this helper
- * for existing RateLimiter pools (quotes, swaps, and operator fee fixes).
- */
-export function getRateLimiterParams(
-  baseFeeBps: number,
-  feeIncrementBps: number,
-  referenceAmount: number,
-  maxLimiterDuration: number,
-  maxFeeBps: number,
-  tokenBDecimal: number,
-  activationType: ActivationType,
-): BaseFee {
-  const cliffFeeNumerator = bpsToFeeNumerator(baseFeeBps);
-  const feeIncrementNumerator = bpsToFeeNumerator(feeIncrementBps);
-
-  if (
-    baseFeeBps <= 0 ||
-    feeIncrementBps <= 0 ||
-    referenceAmount <= 0 ||
-    maxLimiterDuration <= 0
-  ) {
-    throw new Error("All rate limiter parameters must be greater than zero");
-  }
-
-  const poolMaxFeeBps = getMaxFeeBps(CURRENT_POOL_VERSION);
-  const poolMaxFeeNumerator = getMaxFeeNumerator(CURRENT_POOL_VERSION);
-
-  if (baseFeeBps > poolMaxFeeBps) {
-    throw new Error(
-      `Base fee (${baseFeeBps} bps) exceeds maximum allowed value of ${poolMaxFeeBps} bps`,
-    );
-  }
-
-  if (feeIncrementBps > poolMaxFeeBps) {
-    throw new Error(
-      `Fee increment (${feeIncrementBps} bps) exceeds maximum allowed value of ${poolMaxFeeBps} bps`,
-    );
-  }
-
-  if (feeIncrementNumerator.gte(new BN(FEE_DENOMINATOR))) {
-    throw new Error(
-      "Fee increment numerator must be less than FEE_DENOMINATOR",
-    );
-  }
-
-  if (maxFeeBps > poolMaxFeeBps) {
-    throw new Error(
-      `Max fee (${maxFeeBps} bps) exceeds maximum allowed value of ${poolMaxFeeBps} bps for PoolVersion V${CURRENT_POOL_VERSION}`,
-    );
-  }
-
-  const deltaNumerator = new BN(poolMaxFeeNumerator).sub(cliffFeeNumerator);
-  const maxIndex = deltaNumerator.div(feeIncrementNumerator);
-  if (maxIndex.lt(new BN(1))) {
-    throw new Error("Fee increment is too large for the given base fee");
-  }
-
-  if (
-    cliffFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR)) ||
-    cliffFeeNumerator.gt(new BN(poolMaxFeeNumerator))
-  ) {
-    throw new Error("Base fee must be between 0.01% and 99%");
-  }
-
-  const maxDuration =
-    activationType === ActivationType.Slot
-      ? MAX_RATE_LIMITER_DURATION_IN_SLOTS
-      : MAX_RATE_LIMITER_DURATION_IN_SECONDS;
-
-  if (maxLimiterDuration > maxDuration) {
-    throw new Error(
-      `Max duration exceeds maximum allowed value of ${maxDuration}`,
-    );
-  }
-
-  const referenceAmountInLamports = convertToLamports(
-    referenceAmount,
-    tokenBDecimal,
-  );
-
-  const data = encodeFeeRateLimiterParams(
-    cliffFeeNumerator,
-    feeIncrementBps,
-    maxLimiterDuration,
-    maxFeeBps,
-    referenceAmountInLamports,
   );
 
   return {

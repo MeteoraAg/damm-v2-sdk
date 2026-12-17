@@ -5,13 +5,24 @@ import {
   BaseFeeMode,
   CollectFeeMode,
   DeprecatedBaseFeeModeError,
-  TradeDirection,
   bpsToFeeNumerator,
+  encodeFeeRateLimiterParams,
   getBaseFeeHandlerFromBorshData,
   getBaseFeeParams,
-  getRateLimiterParams,
   validatePoolFees,
 } from "../src";
+
+const rateLimiterBaseFee = () => ({
+  data: Array.from(
+    encodeFeeRateLimiterParams(
+      bpsToFeeNumerator(100),
+      10,
+      10,
+      5000,
+      new BN(1_000_000_000),
+    ),
+  ),
+});
 
 describe("Deprecated BaseFeeMode.RateLimiter", () => {
   it("getBaseFeeParams rejects RateLimiter for new pools", () => {
@@ -30,15 +41,7 @@ describe("Deprecated BaseFeeMode.RateLimiter", () => {
   });
 
   it("validatePoolFees rejects RateLimiter params used for pool creation", () => {
-    const baseFee = getRateLimiterParams(
-      100,
-      10,
-      1,
-      10,
-      5000,
-      9,
-      ActivationType.Timestamp,
-    );
+    const baseFee = rateLimiterBaseFee();
 
     expect(() =>
       validatePoolFees(
@@ -52,21 +55,6 @@ describe("Deprecated BaseFeeMode.RateLimiter", () => {
         ActivationType.Timestamp,
       ),
     ).toThrow(DeprecatedBaseFeeModeError);
-  });
-
-  it("still encodes RateLimiter params for existing pools", () => {
-    const baseFee = getRateLimiterParams(
-      100,
-      10,
-      1,
-      10,
-      5000,
-      9,
-      ActivationType.Timestamp,
-    );
-
-    expect(baseFee.data.length).toBeGreaterThan(0);
-    expect(baseFee.data[baseFee.data.length - 1]).toBe(BaseFeeMode.RateLimiter);
   });
 
   it("does not affect other base fee modes", () => {
@@ -95,40 +83,17 @@ describe("Deprecated BaseFeeMode.RateLimiter", () => {
   });
 
   it("existing RateLimiter pools charge the cliff fee numerator", () => {
-    const baseFee = getRateLimiterParams(
-      100,
-      10,
-      1,
-      10,
-      5000,
-      9,
-      ActivationType.Timestamp,
-    );
+    const baseFee = rateLimiterBaseFee();
     const handler = getBaseFeeHandlerFromBorshData(baseFee.data);
     const cliffFeeNumerator = bpsToFeeNumerator(100);
     const currentPoint = new BN(1);
     const activationPoint = new BN(0);
-    const amount = new BN("1000000000000000");
 
     expect(
       handler
-        .getBaseFeeNumeratorFromIncludedFeeAmount(
+        .getCurrentBaseFeeNumerator(
           currentPoint,
           activationPoint,
-          TradeDirection.BtoA,
-          amount,
-          new BN(0),
-          new BN(0),
-        )
-        .eq(cliffFeeNumerator),
-    ).toBe(true);
-    expect(
-      handler
-        .getBaseFeeNumeratorFromExcludedFeeAmount(
-          currentPoint,
-          activationPoint,
-          TradeDirection.BtoA,
-          amount,
           new BN(0),
           new BN(0),
         )

@@ -1,6 +1,5 @@
 import BN from "bn.js";
 import {
-  TradeDirection,
   BaseFeeMode,
   CollectFeeMode,
   ActivationType,
@@ -49,22 +48,9 @@ export class FeeRateLimiter implements BaseFeeHandler {
     return validateFeeRateLimiter(this.cliffFeeNumerator, feeVersion);
   }
 
-  getBaseFeeNumeratorFromIncludedFeeAmount(
+  getCurrentBaseFeeNumerator(
     _currentPoint: BN,
     _activationPoint: BN,
-    _tradeDirection: TradeDirection,
-    _includedFeeAmount: BN,
-    _initSqrtPrice: BN,
-    _currentSqrtPrice: BN,
-  ): BN {
-    return this.cliffFeeNumerator;
-  }
-
-  getBaseFeeNumeratorFromExcludedFeeAmount(
-    _currentPoint: BN,
-    _activationPoint: BN,
-    _tradeDirection: TradeDirection,
-    _excludedFeeAmount: BN,
     _initSqrtPrice: BN,
     _currentSqrtPrice: BN,
   ): BN {
@@ -111,30 +97,9 @@ export class FeeTimeScheduler implements BaseFeeHandler {
     );
   }
 
-  getBaseFeeNumeratorFromIncludedFeeAmount(
+  getCurrentBaseFeeNumerator(
     currentPoint: BN,
     activationPoint: BN,
-    _tradeDirection: TradeDirection,
-    _includedFeeAmount: BN,
-    _initSqrtPrice: BN,
-    _currentSqrtPrice: BN,
-  ): BN {
-    return getFeeTimeBaseFeeNumerator(
-      this.cliffFeeNumerator,
-      this.numberOfPeriod,
-      this.periodFrequency,
-      this.reductionFactor,
-      this.feeTimeSchedulerMode,
-      currentPoint,
-      activationPoint,
-    );
-  }
-
-  getBaseFeeNumeratorFromExcludedFeeAmount(
-    currentPoint: BN,
-    activationPoint: BN,
-    _tradeDirection: TradeDirection,
-    _excludedFeeAmount: BN,
     _initSqrtPrice: BN,
     _currentSqrtPrice: BN,
   ): BN {
@@ -201,33 +166,9 @@ export class FeeMarketCapScheduler implements BaseFeeHandler {
     );
   }
 
-  getBaseFeeNumeratorFromIncludedFeeAmount(
+  getCurrentBaseFeeNumerator(
     currentPoint: BN,
     activationPoint: BN,
-    _tradeDirection: TradeDirection,
-    _includedFeeAmount: BN,
-    initSqrtPrice: BN,
-    currentSqrtPrice: BN,
-  ): BN {
-    return getFeeMarketCapBaseFeeNumerator(
-      this.cliffFeeNumerator,
-      this.numberOfPeriod,
-      this.sqrtPriceStepBps,
-      this.schedulerExpirationDuration,
-      this.reductionFactor,
-      this.feeMarketCapSchedulerMode,
-      currentPoint,
-      activationPoint,
-      initSqrtPrice,
-      currentSqrtPrice,
-    );
-  }
-
-  getBaseFeeNumeratorFromExcludedFeeAmount(
-    currentPoint: BN,
-    activationPoint: BN,
-    _tradeDirection: TradeDirection,
-    _excludedFeeAmount: BN,
     initSqrtPrice: BN,
     currentSqrtPrice: BN,
   ): BN {

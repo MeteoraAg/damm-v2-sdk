@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - `claimPositionFee` throws `tempWSolAccount is required when receiver is set and a token is native SOL` when that account is left out. It failed with a `TypeError` before.
+- `claimPositionFee` with `tempWSolAccount` and no `receiver` claims a native SOL fee into the temporary account's wrapped SOL account and unwraps it to the owner. The transaction failed before: the fee went to the owner's wrapped SOL account, and the temporary account's did not exist to close.
 
 ### Removed
 

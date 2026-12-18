@@ -875,17 +875,14 @@ export class CpAmm {
     let tokenAAccount: Address;
     let tokenBAccount: Address;
 
-    let tokenAOwner = owner.address;
-    let tokenBOwner = owner.address;
-    if (receiver) {
-      if (hasSolToken && !tempWSolAccount) {
-        throw new Error(
-          "tempWSolAccount is required when receiver is set and a token is native SOL",
-        );
-      }
-      tokenAOwner = tokenAIsSOL ? wSolOwner.address : receiver;
-      tokenBOwner = tokenBIsSOL ? wSolOwner.address : receiver;
+    if (receiver && hasSolToken && !tempWSolAccount) {
+      throw new Error(
+        "tempWSolAccount is required when receiver is set and a token is native SOL",
+      );
     }
+    const tokenOwner = receiver ?? owner.address;
+    const tokenAOwner = tokenAIsSOL ? wSolOwner.address : tokenOwner;
+    const tokenBOwner = tokenBIsSOL ? wSolOwner.address : tokenOwner;
 
     const { tokenAAta, tokenBAta, instructions } =
       await this.prepareTokenAccounts({

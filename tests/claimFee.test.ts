@@ -211,5 +211,41 @@ describe.each(poolModes)(
       });
       await sendTransaction(svm, claimFeeReceiverTx.instructions, payer);
     });
+
+    it("Claim position fee to owner with a temporary wSOL account", async () => {
+      // swap A -> B
+      const swapAtoBTx = await ammInstance.swap({
+        payer,
+        pool: poolAddress,
+        inputTokenMint: poolState.tokenAMint,
+        outputTokenMint: poolState.tokenBMint,
+        amountIn: BigInt(100_000 * 10 ** DECIMALS),
+        minimumAmountOut: 0n,
+        tokenAMint: poolState.tokenAMint,
+        tokenBMint: poolState.tokenBMint,
+        tokenAVault: poolState.tokenAVault,
+        tokenBVault: poolState.tokenBVault,
+        tokenAProgram: getTokenProgram(poolState.tokenAFlag),
+        tokenBProgram: getTokenProgram(poolState.tokenBFlag),
+        referralTokenAccount: null,
+      });
+      await sendTransaction(svm, swapAtoBTx.instructions, payer);
+
+      // claim position fee
+      const claimFeeTx = await ammInstance.claimPositionFee({
+        tempWSolAccount: tempWSolAccountKP,
+        owner: payer,
+        pool: poolAddress,
+        position: positionAddress,
+        positionNftAccount: await derivePositionNftAccount(positionNftMint),
+        tokenAMint: poolState.tokenAMint,
+        tokenBMint: poolState.tokenBMint,
+        tokenAVault: poolState.tokenAVault,
+        tokenBVault: poolState.tokenBVault,
+        tokenAProgram: getTokenProgram(poolState.tokenAFlag),
+        tokenBProgram: getTokenProgram(poolState.tokenBFlag),
+      });
+      await sendTransaction(svm, claimFeeTx.instructions, payer);
+    });
   },
 );

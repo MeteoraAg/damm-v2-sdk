@@ -1,4 +1,3 @@
-import BN from "bn.js";
 import { BaseFeeMode } from "../../../types";
 import { BASIS_POINT_MAX } from "../../../constants";
 import {
@@ -17,14 +16,13 @@ import { InvalidBaseFeeModeError } from "../../../errors";
  * @returns The base fee numerator by period.
  */
 export function getFeeMarketCapBaseFeeNumeratorByPeriod(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  period: BN,
-  reductionFactor: BN,
+  period: bigint,
+  reductionFactor: bigint,
   feeMarketCapSchedulerMode: BaseFeeMode,
-): BN {
-  const periodValue = BN.min(period, new BN(numberOfPeriod));
-  const periodNumber = periodValue.toNumber();
+): bigint {
+  const periodNumber = Math.min(Number(period), numberOfPeriod);
 
   switch (feeMarketCapSchedulerMode) {
     case BaseFeeMode.FeeMarketCapSchedulerLinear: {
@@ -65,48 +63,44 @@ export function getFeeMarketCapBaseFeeNumeratorByPeriod(
  * @returns The base fee numerator.
  */
 export function getFeeMarketCapBaseFeeNumerator(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
   sqrtPriceStepBps: number,
   schedulerExpirationDuration: number,
-  reductionFactor: BN,
+  reductionFactor: bigint,
   feeMarketCapSchedulerMode: BaseFeeMode,
-  currentPoint: BN,
-  activationPoint: BN,
-  initSqrtPrice: BN,
-  currentSqrtPrice: BN,
-): BN {
-  const schedulerExpirationPoint = activationPoint.add(
-    new BN(schedulerExpirationDuration),
-  );
+  currentPoint: bigint,
+  activationPoint: bigint,
+  initSqrtPrice: bigint,
+  currentSqrtPrice: bigint,
+): bigint {
+  const schedulerExpirationPoint =
+    activationPoint + BigInt(schedulerExpirationDuration);
 
-  let period: BN;
+  let period: bigint;
 
   if (
-    currentPoint.gt(schedulerExpirationPoint) ||
-    currentPoint.lt(activationPoint)
+    currentPoint > schedulerExpirationPoint ||
+    currentPoint < activationPoint
   ) {
     // expired or alpha vault is buying
-    period = new BN(numberOfPeriod);
+    period = BigInt(numberOfPeriod);
   } else {
-    if (currentSqrtPrice.lte(initSqrtPrice)) {
-      period = new BN(0);
+    if (currentSqrtPrice <= initSqrtPrice) {
+      period = 0n;
     } else {
-      const maxBps = new BN(BASIS_POINT_MAX);
-      const stepBps = new BN(sqrtPriceStepBps);
-      const passedPeriod = currentSqrtPrice
-        .sub(initSqrtPrice)
-        .mul(maxBps)
-        .div(initSqrtPrice)
-        .div(stepBps);
+      const maxBps = BigInt(BASIS_POINT_MAX);
+      const stepBps = BigInt(sqrtPriceStepBps);
+      const passedPeriod =
+        ((currentSqrtPrice - initSqrtPrice) * maxBps) / initSqrtPrice / stepBps;
 
-      if (passedPeriod.gt(new BN(numberOfPeriod))) {
-        period = new BN(numberOfPeriod);
+      if (passedPeriod > BigInt(numberOfPeriod)) {
+        period = BigInt(numberOfPeriod);
       } else {
         period = passedPeriod;
       }
     }
-    period = BN.min(period, new BN(numberOfPeriod));
+    period = period < BigInt(numberOfPeriod) ? period : BigInt(numberOfPeriod);
   }
 
   return getFeeMarketCapBaseFeeNumeratorByPeriod(
@@ -127,15 +121,15 @@ export function getFeeMarketCapBaseFeeNumerator(
  * @returns The min base fee numerator.
  */
 export function getFeeMarketCapMinBaseFeeNumerator(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  reductionFactor: BN,
+  reductionFactor: bigint,
   feeMarketCapSchedulerMode: BaseFeeMode,
-): BN {
+): bigint {
   return getFeeMarketCapBaseFeeNumeratorByPeriod(
     cliffFeeNumerator,
     numberOfPeriod,
-    new BN(numberOfPeriod),
+    BigInt(numberOfPeriod),
     reductionFactor,
     feeMarketCapSchedulerMode,
   );

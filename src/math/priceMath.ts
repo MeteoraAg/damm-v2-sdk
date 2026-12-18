@@ -1,4 +1,3 @@
-import { BN } from "@coral-xyz/anchor";
 import Decimal from "decimal.js";
 import { AmountIsZeroError } from "../errors";
 
@@ -17,12 +16,12 @@ import { AmountIsZeroError } from "../errors";
  * @returns The initial sqrt price
  */
 export function calculateInitSqrtPrice(
-  tokenAAmount: BN,
-  tokenBAmount: BN,
-  minSqrtPrice: BN,
-  maxSqrtPrice: BN,
-): BN {
-  if (tokenAAmount.isZero() || tokenBAmount.isZero()) {
+  tokenAAmount: bigint,
+  tokenBAmount: bigint,
+  minSqrtPrice: bigint,
+  maxSqrtPrice: bigint,
+): bigint {
+  if (tokenAAmount === 0n || tokenBAmount === 0n) {
     throw new AmountIsZeroError("Amount cannot be zero");
   }
 
@@ -53,5 +52,5 @@ export function calculateInitSqrtPrice(
     .div(new Decimal(2))
     .mul(Decimal.pow(2, 64));
 
-  return new BN(result.floor().toFixed());
+  return BigInt(result.floor().toFixed());
 }

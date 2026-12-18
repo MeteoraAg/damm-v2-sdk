@@ -1,4 +1,3 @@
-import BN from "bn.js";
 import {
   CollectFeeMode,
   InitialPoolInformation,
@@ -48,12 +47,15 @@ import {
 
 export class CompoundingLiquidityHandler implements LiquidityHandler {
   constructor(
-    public tokenAAmount: BN,
-    public tokenBAmount: BN,
-    public liquidity: BN,
+    public tokenAAmount: bigint,
+    public tokenBAmount: bigint,
+    public liquidity: bigint,
   ) {}
 
-  getAmountsForModifyLiquidity(liquidityDelta: BN, round: Rounding): [BN, BN] {
+  getAmountsForModifyLiquidity(
+    liquidityDelta: bigint,
+    round: Rounding,
+  ): [bigint, bigint] {
     return getAmountsForModifyForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
@@ -63,7 +65,7 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateAtoBFromAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateAtoBFromAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateAtoBFromAmountInForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
@@ -71,7 +73,7 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateBtoAFromAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateBtoAFromAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateBtoAFromAmountInForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
@@ -79,7 +81,7 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateAtoBFromPartialAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateAtoBFromPartialAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateAtoBFromPartialAmountInForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
@@ -87,7 +89,7 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateBtoAFromPartialAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateBtoAFromPartialAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateBtoAFromPartialAmountInForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
@@ -95,7 +97,7 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateAtoBFromAmountOut(amountOut: BN): SwapAmountFromOutput {
+  calculateAtoBFromAmountOut(amountOut: bigint): SwapAmountFromOutput {
     return calculateAtoBFromAmountOutForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
@@ -103,7 +105,7 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateBtoAFromAmountOut(amountOut: BN): SwapAmountFromOutput {
+  calculateBtoAFromAmountOut(amountOut: bigint): SwapAmountFromOutput {
     return calculateBtoAFromAmountOutForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
@@ -111,29 +113,29 @@ export class CompoundingLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  getNextSqrtPrice(_nextSqrtPrice: BN): BN {
+  getNextSqrtPrice(_nextSqrtPrice: bigint): bigint {
     return getNextSqrtPriceForCompoundingLiquidity(
       this.tokenAAmount,
       this.tokenBAmount,
     );
   }
 
-  getMaxAmountIn(_tradeDirection: TradeDirection): BN {
+  getMaxAmountIn(_tradeDirection: TradeDirection): bigint {
     return U64_MAX;
   }
 }
 
 export class ConcentratedLiquidityHandler implements LiquidityHandler {
-  private sqrtMaxPrice: BN;
-  private sqrtMinPrice: BN;
-  private sqrtPrice: BN;
-  private liquidity: BN;
+  private sqrtMaxPrice: bigint;
+  private sqrtMinPrice: bigint;
+  private sqrtPrice: bigint;
+  private liquidity: bigint;
 
   constructor(
-    sqrtMaxPrice: BN,
-    sqrtMinPrice: BN,
-    sqrtPrice: BN,
-    liquidity: BN,
+    sqrtMaxPrice: bigint,
+    sqrtMinPrice: bigint,
+    sqrtPrice: bigint,
+    liquidity: bigint,
   ) {
     this.sqrtMaxPrice = sqrtMaxPrice;
     this.sqrtMinPrice = sqrtMinPrice;
@@ -141,7 +143,10 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
     this.liquidity = liquidity;
   }
 
-  getAmountsForModifyLiquidity(liquidityDelta: BN, round: Rounding): [BN, BN] {
+  getAmountsForModifyLiquidity(
+    liquidityDelta: bigint,
+    round: Rounding,
+  ): [bigint, bigint] {
     return getAmountsForModifyForConcentratedLiquidity(
       this.sqrtPrice,
       this.sqrtMinPrice,
@@ -151,7 +156,7 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateAtoBFromAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateAtoBFromAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateAtoBFromAmountInForConcentratedLiquidity(
       this.sqrtMinPrice,
       this.sqrtPrice,
@@ -160,7 +165,7 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateBtoAFromAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateBtoAFromAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateBtoAFromAmountInForConcentratedLiquidity(
       this.sqrtMaxPrice,
       this.sqrtPrice,
@@ -169,7 +174,7 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateAtoBFromPartialAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateAtoBFromPartialAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateAtoBFromPartialAmountInForConcentratedLiquidity(
       this.sqrtMinPrice,
       this.sqrtPrice,
@@ -178,7 +183,7 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateBtoAFromPartialAmountIn(amountIn: BN): SwapAmountFromInput {
+  calculateBtoAFromPartialAmountIn(amountIn: bigint): SwapAmountFromInput {
     return calculateBtoAFromPartialAmountInForConcentratedLiquidity(
       this.sqrtMaxPrice,
       this.sqrtPrice,
@@ -187,7 +192,7 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateAtoBFromAmountOut(amountOut: BN): SwapAmountFromOutput {
+  calculateAtoBFromAmountOut(amountOut: bigint): SwapAmountFromOutput {
     return calculateAtoBFromAmountOutForConcentratedLiquidity(
       this.sqrtMinPrice,
       this.sqrtPrice,
@@ -196,7 +201,7 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
     );
   }
 
-  calculateBtoAFromAmountOut(amountOut: BN): SwapAmountFromOutput {
+  calculateBtoAFromAmountOut(amountOut: bigint): SwapAmountFromOutput {
     return calculateBtoAFromAmountOutForConcentratedLiquidity(
       this.sqrtMaxPrice,
       this.sqrtPrice,
@@ -206,12 +211,12 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
   }
 
   // it does nothing because next_sqrt_price is computed by swap-path + rounding direction.
-  getNextSqrtPrice(nextSqrtPrice: BN): BN {
+  getNextSqrtPrice(nextSqrtPrice: bigint): bigint {
     return nextSqrtPrice;
   }
 
-  getMaxAmountIn(tradeDirection: TradeDirection): BN {
-    let amount: BN;
+  getMaxAmountIn(tradeDirection: TradeDirection): bigint {
+    let amount: bigint;
     if (tradeDirection === TradeDirection.AtoB) {
       amount = getAmountAFromLiquidityDeltaForConcentratedLiquidity(
         this.sqrtMinPrice,
@@ -227,7 +232,7 @@ export class ConcentratedLiquidityHandler implements LiquidityHandler {
         Rounding.Up,
       );
     }
-    return amount.gt(U64_MAX) ? U64_MAX : amount;
+    return amount > U64_MAX ? U64_MAX : amount;
   }
 }
 
@@ -267,10 +272,10 @@ export function getLiquidityHandler(poolState: PoolState): LiquidityHandler {
  */
 export function getInitialPoolInformation(
   collectFeeMode: CollectFeeMode,
-  sqrtMinPrice: BN,
-  sqrtMaxPrice: BN,
-  sqrtPrice: BN,
-  liquidity: BN,
+  sqrtMinPrice: bigint,
+  sqrtMaxPrice: bigint,
+  sqrtPrice: bigint,
+  liquidity: bigint,
 ): InitialPoolInformation {
   if (collectFeeMode === CollectFeeMode.Compounding) {
     return getInitialCompoundingPoolInformation(sqrtPrice, liquidity);
@@ -289,24 +294,24 @@ export function getInitialPoolInformation(
  * - Compounding (existing pool): proportional formula using pool reserves
  * - Compounding (pool creation): sqrtPrice-based formula when tokenAAmount is not provided
  * - Concentrated: sqrtPrice-based formula
- * @param amountA - User's token A amount (BN)
- * @param sqrtPrice - The current sqrt price (BN)
- * @param sqrtMaxPrice - The maximum sqrt price (BN)
+ * @param amountA - User's token A amount (bigint)
+ * @param sqrtPrice - The current sqrt price (bigint)
+ * @param sqrtMaxPrice - The maximum sqrt price (bigint)
  * @param collectFeeMode - The collect fee mode
- * @param tokenAAmount - Pool's token A reserve (BN)
- * @param liquidity - Pool's total liquidity (BN)
- * @returns The liquidity delta (BN)
+ * @param tokenAAmount - Pool's token A reserve (bigint)
+ * @param liquidity - Pool's total liquidity (bigint)
+ * @returns The liquidity delta (bigint)
  */
 export function getLiquidityDeltaFromAmountA(
-  amountA: BN,
-  sqrtPrice: BN,
-  sqrtMaxPrice: BN,
+  amountA: bigint,
+  sqrtPrice: bigint,
+  sqrtMaxPrice: bigint,
   collectFeeMode: CollectFeeMode,
-  tokenAAmount?: BN,
-  liquidity?: BN,
-): BN {
+  tokenAAmount?: bigint,
+  liquidity?: bigint,
+): bigint {
   if (collectFeeMode === CollectFeeMode.Compounding) {
-    if (tokenAAmount && liquidity) {
+    if (tokenAAmount !== undefined && liquidity !== undefined) {
       return getLiquidityDeltaFromAmountAForCompoundingLiquidity(
         amountA,
         tokenAAmount,
@@ -330,24 +335,24 @@ export function getLiquidityDeltaFromAmountA(
  * - Compounding (existing pool): proportional formula using pool reserves
  * - Compounding (pool creation): sqrtPrice-based formula when tokenBAmount is not provided
  * - Concentrated: sqrtPrice-based formula
- * @param amountB - User's token B amount (BN)
- * @param sqrtMinPrice - The minimum sqrt price (BN)
- * @param sqrtPrice - The current sqrt price (BN)
+ * @param amountB - User's token B amount (bigint)
+ * @param sqrtMinPrice - The minimum sqrt price (bigint)
+ * @param sqrtPrice - The current sqrt price (bigint)
  * @param collectFeeMode - The collect fee mode
- * @param tokenBAmount - Pool's token B reserve (BN)
- * @param liquidity - Pool's total liquidity (BN)
- * @returns The liquidity delta (BN)
+ * @param tokenBAmount - Pool's token B reserve (bigint)
+ * @param liquidity - Pool's total liquidity (bigint)
+ * @returns The liquidity delta (bigint)
  */
 export function getLiquidityDeltaFromAmountB(
-  amountB: BN,
-  sqrtMinPrice: BN,
-  sqrtPrice: BN,
+  amountB: bigint,
+  sqrtMinPrice: bigint,
+  sqrtPrice: bigint,
   collectFeeMode: CollectFeeMode,
-  tokenBAmount?: BN,
-  liquidity?: BN,
-): BN {
+  tokenBAmount?: bigint,
+  liquidity?: bigint,
+): bigint {
   if (collectFeeMode === CollectFeeMode.Compounding) {
-    if (tokenBAmount && liquidity) {
+    if (tokenBAmount !== undefined && liquidity !== undefined) {
       return getLiquidityDeltaFromAmountBForCompoundingLiquidity(
         amountB,
         tokenBAmount,
@@ -373,16 +378,16 @@ export function getLiquidityDeltaFromAmountB(
  * - Concentrated: sqrtPrice-based formula
  */
 export function getAmountAFromLiquidityDelta(
-  sqrtPrice: BN,
-  sqrtMaxPrice: BN,
-  liquidityDelta: BN,
+  sqrtPrice: bigint,
+  sqrtMaxPrice: bigint,
+  liquidityDelta: bigint,
   rounding: Rounding,
   collectFeeMode: CollectFeeMode,
-  tokenAAmount?: BN,
-  liquidity?: BN,
-): BN {
+  tokenAAmount?: bigint,
+  liquidity?: bigint,
+): bigint {
   if (collectFeeMode === CollectFeeMode.Compounding) {
-    if (tokenAAmount && liquidity) {
+    if (tokenAAmount !== undefined && liquidity !== undefined) {
       return getAmountAFromLiquidityDeltaForCompoundingLiquidity(
         liquidityDelta,
         tokenAAmount,
@@ -408,26 +413,26 @@ export function getAmountAFromLiquidityDelta(
  * - Compounding (existing pool): proportional formula using pool reserves
  * - Compounding (pool creation): sqrtPrice-based formula when tokenBAmount is not provided
  * - Concentrated: sqrtPrice-based formula
- * @param sqrtMinPrice - The minimum sqrt price (BN)
- * @param sqrtPrice - The current sqrt price (BN)
- * @param liquidityDelta - The liquidity delta (BN)
+ * @param sqrtMinPrice - The minimum sqrt price (bigint)
+ * @param sqrtPrice - The current sqrt price (bigint)
+ * @param liquidityDelta - The liquidity delta (bigint)
  * @param rounding - The rounding (Rounding)
  * @param collectFeeMode - The collect fee mode
- * @param tokenBAmount - Pool's token B reserve (BN)
- * @param liquidity - Pool's total liquidity (BN)
- * @returns The token B amount (BN)
+ * @param tokenBAmount - Pool's token B reserve (bigint)
+ * @param liquidity - Pool's total liquidity (bigint)
+ * @returns The token B amount (bigint)
  */
 export function getAmountBFromLiquidityDelta(
-  sqrtMinPrice: BN,
-  sqrtPrice: BN,
-  liquidityDelta: BN,
+  sqrtMinPrice: bigint,
+  sqrtPrice: bigint,
+  liquidityDelta: bigint,
   rounding: Rounding,
   collectFeeMode: CollectFeeMode,
-  tokenBAmount?: BN,
-  liquidity?: BN,
-): BN {
+  tokenBAmount?: bigint,
+  liquidity?: bigint,
+): bigint {
   if (collectFeeMode === CollectFeeMode.Compounding) {
-    if (tokenBAmount && liquidity) {
+    if (tokenBAmount !== undefined && liquidity !== undefined) {
       return getAmountBFromLiquidityDeltaForCompoundingLiquidity(
         liquidityDelta,
         tokenBAmount,

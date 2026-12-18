@@ -11,10 +11,10 @@ import {
   PoolState,
   Quote2Result,
   SwapMode,
-  SwapResult2,
   TradeDirection,
 } from "../types";
-import BN from "bn.js";
+import type { SwapResult2 } from "../generated";
+
 import {
   getFeeMode,
   getFeeOnAmount,
@@ -23,7 +23,8 @@ import {
   getTotalTradingFeeNumerator,
   splitFees,
 } from "./feeMath";
-import { Mint } from "@solana/spl-token";
+import type { Account } from "@solana/kit";
+import type { Mint } from "@solana-program/token-2022";
 import { AmountIsZeroError, SwapDisabledError } from "../errors";
 import {
   getLiquidityHandler,
@@ -43,32 +44,32 @@ export function applySwapResult(
   result: SwapResult2,
   feeMode: FeeMode,
   tradeDirection: TradeDirection,
-): BN {
+): bigint {
   if (poolState.collectFeeMode !== CollectFeeMode.Compounding) {
     return result.nextSqrtPrice;
   }
 
-  const tradingFee = result.claimingFee.add(result.compoundingFee);
+  const tradingFee = result.claimingFee + result.compoundingFee;
 
   const includedFeeOutputAmount = feeMode.feesOnInput
     ? result.outputAmount
-    : result.outputAmount
-        .add(tradingFee)
-        .add(result.protocolFee)
-        .add(result.referralFee);
+    : result.outputAmount +
+      tradingFee +
+      result.protocolFee +
+      result.referralFee;
 
-  let newTokenAAmount: BN;
-  let newTokenBAmount: BN;
+  let newTokenAAmount: bigint;
+  let newTokenBAmount: bigint;
 
   if (tradeDirection === TradeDirection.AtoB) {
-    newTokenAAmount = poolState.tokenAAmount.add(result.excludedFeeInputAmount);
-    newTokenBAmount = poolState.tokenBAmount.sub(includedFeeOutputAmount);
+    newTokenAAmount = poolState.tokenAAmount + result.excludedFeeInputAmount;
+    newTokenBAmount = poolState.tokenBAmount - includedFeeOutputAmount;
   } else {
-    newTokenBAmount = poolState.tokenBAmount.add(result.excludedFeeInputAmount);
-    newTokenAAmount = poolState.tokenAAmount.sub(includedFeeOutputAmount);
+    newTokenBAmount = poolState.tokenBAmount + result.excludedFeeInputAmount;
+    newTokenAAmount = poolState.tokenAAmount - includedFeeOutputAmount;
   }
 
-  newTokenBAmount = newTokenBAmount.add(result.compoundingFee);
+  newTokenBAmount = newTokenBAmount + result.compoundingFee;
 
   return getNextSqrtPriceForCompoundingLiquidity(
     newTokenAAmount,
@@ -87,15 +88,15 @@ export function applySwapResult(
  */
 export function getSwapResultFromExactInput(
   poolState: PoolState,
-  amountIn: BN,
+  amountIn: bigint,
   feeMode: FeeMode,
   tradeDirection: TradeDirection,
-  currentPoint: BN,
+  currentPoint: bigint,
 ): SwapResult2 {
-  let actualProtocolFee = new BN(0);
-  let actualClaimingFee = new BN(0);
-  let actualCompoundingFee = new BN(0);
-  let actualReferralFee = new BN(0);
+  let actualProtocolFee = 0n;
+  let actualClaimingFee = 0n;
+  let actualCompoundingFee = 0n;
+  let actualReferralFee = 0n;
 
   const liquidityHandler = getLiquidityHandler(poolState);
   const maxFeeNumerator = getMaxFeeNumerator(poolState.feeVersion);
@@ -108,7 +109,7 @@ export function getSwapResultFromExactInput(
     poolState.sqrtPrice,
   );
 
-  let actualAmountIn: BN;
+  let actualAmountIn: bigint;
   if (feeMode.feesOnInput) {
     const { amount, claimingFee, compoundingFee, protocolFee, referralFee } =
       getFeeOnAmount(
@@ -138,7 +139,7 @@ export function getSwapResultFromExactInput(
   }
   const { outputAmount, nextSqrtPrice, amountLeft } = swapAmountFromInput;
 
-  let actualAmountOut: BN;
+  let actualAmountOut: bigint;
   if (feeMode.feesOnInput) {
     actualAmountOut = outputAmount;
   } else {
@@ -191,15 +192,15 @@ export function getSwapResultFromExactInput(
  */
 export function getSwapResultFromPartialInput(
   poolState: PoolState,
-  amountIn: BN,
+  amountIn: bigint,
   feeMode: FeeMode,
   tradeDirection: TradeDirection,
-  currentPoint: BN,
+  currentPoint: bigint,
 ): SwapResult2 {
-  let actualProtocolFee = new BN(0);
-  let actualClaimingFee = new BN(0);
-  let actualCompoundingFee = new BN(0);
-  let actualReferralFee = new BN(0);
+  let actualProtocolFee = 0n;
+  let actualClaimingFee = 0n;
+  let actualCompoundingFee = 0n;
+  let actualReferralFee = 0n;
 
   const liquidityHandler = getLiquidityHandler(poolState);
 
@@ -213,7 +214,7 @@ export function getSwapResultFromPartialInput(
     poolState.sqrtPrice,
   );
 
-  let actualAmountIn: BN;
+  let actualAmountIn: bigint;
   if (feeMode.feesOnInput) {
     const { amount, claimingFee, compoundingFee, protocolFee, referralFee } =
       getFeeOnAmount(
@@ -242,9 +243,9 @@ export function getSwapResultFromPartialInput(
   }
   let { amountLeft, outputAmount, nextSqrtPrice } = swapAmountFromInput;
 
-  let includedFeeInputAmount: BN;
-  if (amountLeft.gt(new BN(0))) {
-    actualAmountIn = actualAmountIn.sub(amountLeft);
+  let includedFeeInputAmount: bigint;
+  if (amountLeft > 0n) {
+    actualAmountIn = actualAmountIn - amountLeft;
 
     if (feeMode.feesOnInput) {
       const { includedFeeAmount, feeAmount } = getIncludedFeeAmount(
@@ -268,7 +269,7 @@ export function getSwapResultFromPartialInput(
     includedFeeInputAmount = amountIn;
   }
 
-  let actualAmountOut: BN;
+  let actualAmountOut: bigint;
   if (feeMode.feesOnInput) {
     actualAmountOut = outputAmount;
   } else {
@@ -320,15 +321,15 @@ export function getSwapResultFromPartialInput(
  */
 export function getSwapResultFromExactOutput(
   poolState: PoolState,
-  amountOut: BN,
+  amountOut: bigint,
   feeMode: FeeMode,
   tradeDirection: TradeDirection,
-  currentPoint: BN,
+  currentPoint: bigint,
 ): SwapResult2 {
-  let actualProtocolFee = new BN(0);
-  let actualCompoundingFee = new BN(0);
-  let actualClaimingFee = new BN(0);
-  let actualReferralFee = new BN(0);
+  let actualProtocolFee = 0n;
+  let actualCompoundingFee = 0n;
+  let actualClaimingFee = 0n;
+  let actualReferralFee = 0n;
 
   const liquidityHandler = getLiquidityHandler(poolState);
 
@@ -342,7 +343,7 @@ export function getSwapResultFromExactOutput(
     poolState.sqrtPrice,
   );
 
-  let includedFeeAmountOut: BN;
+  let includedFeeAmountOut: bigint;
   if (feeMode.feesOnInput) {
     includedFeeAmountOut = amountOut;
   } else {
@@ -375,7 +376,7 @@ export function getSwapResultFromExactOutput(
   }
   const { inputAmount, nextSqrtPrice } = swapAmountFromOutput;
 
-  let includedFeeInputAmount: BN;
+  let includedFeeInputAmount: bigint;
   if (feeMode.feesOnInput) {
     const { includedFeeAmount, feeAmount } = getIncludedFeeAmount(
       tradeFeeNumerator,
@@ -399,7 +400,7 @@ export function getSwapResultFromExactOutput(
   }
 
   const result: SwapResult2 = {
-    amountLeft: new BN(0),
+    amountLeft: 0n,
     includedFeeInputAmount: includedFeeInputAmount,
     excludedFeeInputAmount: inputAmount,
     outputAmount: amountOut,
@@ -436,23 +437,23 @@ export function getSwapResultFromExactOutput(
  */
 export function swapQuoteExactInput(
   pool: PoolState,
-  currentPoint: BN,
-  amountIn: BN,
+  currentPoint: bigint,
+  amountIn: bigint,
   slippage: number,
   aToB: boolean,
   hasReferral: boolean,
   tokenADecimal: number,
   tokenBDecimal: number,
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   },
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   },
-): Quote2Result {
-  if (amountIn.lte(new BN(0))) {
+): Quote2Result & { minimumAmountOut: bigint } {
+  if (amountIn <= 0n) {
     throw new AmountIsZeroError("Amount in must be greater than 0");
   }
 
@@ -528,23 +529,23 @@ export function swapQuoteExactInput(
  */
 export function swapQuoteExactOutput(
   pool: PoolState,
-  currentPoint: BN,
-  amountOut: BN,
+  currentPoint: bigint,
+  amountOut: bigint,
   slippage: number,
   aToB: boolean,
   hasReferral: boolean,
   tokenADecimal: number,
   tokenBDecimal: number,
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   },
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   },
 ): Quote2Result {
-  if (amountOut.lte(new BN(0))) {
+  if (amountOut <= 0n) {
     throw new AmountIsZeroError("Amount out must be greater than 0");
   }
 
@@ -620,23 +621,23 @@ export function swapQuoteExactOutput(
  */
 export function swapQuotePartialInput(
   pool: PoolState,
-  currentPoint: BN,
-  amountIn: BN,
+  currentPoint: bigint,
+  amountIn: bigint,
   slippage: number,
   aToB: boolean,
   hasReferral: boolean,
   tokenADecimal: number,
   tokenBDecimal: number,
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   },
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   },
 ): Quote2Result {
-  if (amountIn.lte(new BN(0))) {
+  if (amountIn <= 0n) {
     throw new AmountIsZeroError("Amount in must be greater than 0");
   }
 

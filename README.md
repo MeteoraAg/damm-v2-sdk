@@ -19,14 +19,14 @@ yarn add @meteora-ag/cp-amm-sdk
 ### Initialization
 
 ```typescript
-import { Connection } from "@solana/web3.js";
+import { createSolanaRpc } from "@solana/kit";
 import { CpAmm } from "@meteora-ag/cp-amm-sdk";
 
-// Initialize a connection to the Solana network
-const connection = new Connection("https://api.mainnet-beta.solana.com");
+// Initialize an RPC connection to the Solana network
+const rpc = createSolanaRpc("https://api.mainnet-beta.solana.com");
 
 // Create a new instance of the CpAmm SDK
-const cpAmm = new CpAmm(connection);
+const cpAmm = new CpAmm(rpc);
 ```
 
 ### Test

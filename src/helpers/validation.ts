@@ -1,4 +1,4 @@
-import BN from "bn.js";
+import { address, type Address } from "@solana/kit";
 import {
   ActivationType,
   BaseFeeMode,
@@ -51,9 +51,11 @@ import {
   SameTokenMintsError,
   UnsupportedNativeMintToken2022Error,
 } from "../errors";
-import { PublicKey } from "@solana/web3.js";
-import { NATIVE_MINT_2022 } from "@solana/spl-token";
 import { getBaseFeeModeFromBorshData } from "./feeCodec";
+
+const NATIVE_MINT_2022 = address(
+  "9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP",
+);
 
 /**
  * Validate fee scheduler parameters
@@ -68,21 +70,21 @@ import { getBaseFeeModeFromBorshData } from "./feeCodec";
  */
 export function validateFeeTimeScheduler(
   numberOfPeriod: number,
-  periodFrequency: BN,
-  reductionFactor: BN,
-  cliffFeeNumerator: BN,
+  periodFrequency: bigint,
+  reductionFactor: bigint,
+  cliffFeeNumerator: bigint,
   baseFeeMode: BaseFeeMode,
   feeVersion: number,
 ): boolean {
   if (
-    !periodFrequency.eq(new BN(0)) ||
+    periodFrequency !== 0n ||
     numberOfPeriod !== 0 ||
-    !reductionFactor.eq(new BN(0))
+    reductionFactor !== 0n
   ) {
     if (
       numberOfPeriod === 0 ||
-      periodFrequency.eq(new BN(0)) ||
-      reductionFactor.eq(new BN(0))
+      periodFrequency === 0n ||
+      reductionFactor === 0n
     ) {
       throw new InvalidFeeTimeSchedulerError();
     }
@@ -95,12 +97,12 @@ export function validateFeeTimeScheduler(
     baseFeeMode,
   );
   const maxFeeNumerator = getMaxBaseFeeNumerator(cliffFeeNumerator);
-  validateFeeFraction(minFeeNumerator, new BN(FEE_DENOMINATOR));
-  validateFeeFraction(maxFeeNumerator, new BN(FEE_DENOMINATOR));
+  validateFeeFraction(minFeeNumerator, BigInt(FEE_DENOMINATOR));
+  validateFeeFraction(maxFeeNumerator, BigInt(FEE_DENOMINATOR));
 
   if (
-    minFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR)) ||
-    maxFeeNumerator.gt(getMaxFeeNumerator(feeVersion))
+    minFeeNumerator < BigInt(MIN_FEE_NUMERATOR) ||
+    maxFeeNumerator > getMaxFeeNumerator(feeVersion)
   ) {
     throw new ExceedMaxFeeBpsError();
   }
@@ -110,58 +112,57 @@ export function validateFeeTimeScheduler(
 
 /**
  * Validates whether the base fee is static based on the scheduler's expiration.
- * @param currentPoint - The current point as BN.
- * @param activationPoint - The activation point as BN.
- * @param numberOfPeriod - The total number of periods as BN.
- * @param periodFrequency - The period frequency as BN.
+ * @param currentPoint - The current point as bigint.
+ * @param activationPoint - The activation point as bigint.
+ * @param numberOfPeriod - The total number of periods as bigint.
+ * @param periodFrequency - The period frequency as bigint.
  * @returns True if the base fee is static, otherwise false.
  */
 export function validateFeeTimeSchedulerBaseFeeIsStatic(
-  currentPoint: BN,
-  activationPoint: BN,
-  numberOfPeriod: BN,
-  periodFrequency: BN,
+  currentPoint: bigint,
+  activationPoint: bigint,
+  numberOfPeriod: bigint,
+  periodFrequency: bigint,
 ): boolean {
   // schedulerExpirationPoint = activationPoint + (numberOfPeriod * periodFrequency)
-  const schedulerExpirationPoint = activationPoint.add(
-    numberOfPeriod.mul(periodFrequency),
-  );
+  const schedulerExpirationPoint =
+    activationPoint + numberOfPeriod * periodFrequency;
 
-  return currentPoint.gt(schedulerExpirationPoint);
+  return currentPoint > schedulerExpirationPoint;
 }
 
 /**
  * Validates the Market Cap Fee Scheduler parameters.
  * This checks for non-zero scheduler fields and validates fee fractions and limits, following the Rust logic.
- * @param cliffFeeNumerator - The cliff fee numerator as BN.
+ * @param cliffFeeNumerator - The cliff fee numerator as bigint.
  * @param numberOfPeriod - Number of periods (number).
- * @param sqrtPriceStepBps - The sqrt price step in basis points (BN).
- * @param reductionFactor - The reduction factor as BN.
- * @param schedulerExpirationDuration - The scheduler expiration duration as BN.
+ * @param sqrtPriceStepBps - The sqrt price step in basis points (bigint).
+ * @param reductionFactor - The reduction factor as bigint.
+ * @param schedulerExpirationDuration - The scheduler expiration duration as bigint.
  * @param feeMarketCapSchedulerMode - The fee scheduler mode (BaseFeeMode).
  * @param poolVersion - The pool version.
  * @throws Error if validation fails.
  * @returns True if the fee market cap scheduler is valid, otherwise false.
  */
 export function validateFeeMarketCapScheduler(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  sqrtPriceStepBps: BN,
-  reductionFactor: BN,
-  schedulerExpirationDuration: BN,
+  sqrtPriceStepBps: bigint,
+  reductionFactor: bigint,
+  schedulerExpirationDuration: bigint,
   feeMarketCapSchedulerMode: BaseFeeMode,
   feeVersion: number,
 ): boolean {
   // doesn't allow zero fee marketcap scheduler
-  if (reductionFactor.lte(new BN(0))) {
+  if (reductionFactor <= 0n) {
     throw new InvalidFeeMarketCapSchedulerError();
   }
 
-  if (sqrtPriceStepBps.lte(new BN(0))) {
+  if (sqrtPriceStepBps <= 0n) {
     throw new InvalidFeeMarketCapSchedulerError();
   }
 
-  if (schedulerExpirationDuration.lte(new BN(0))) {
+  if (schedulerExpirationDuration <= 0n) {
     throw new InvalidFeeMarketCapSchedulerError();
   }
 
@@ -177,14 +178,14 @@ export function validateFeeMarketCapScheduler(
   );
   const maxFeeNumerator = cliffFeeNumerator;
 
-  validateFeeFraction(minFeeNumerator, new BN(FEE_DENOMINATOR));
-  validateFeeFraction(maxFeeNumerator, new BN(FEE_DENOMINATOR));
+  validateFeeFraction(minFeeNumerator, BigInt(FEE_DENOMINATOR));
+  validateFeeFraction(maxFeeNumerator, BigInt(FEE_DENOMINATOR));
 
   const maxAllowedFeeNumerator = getMaxFeeNumerator(feeVersion);
 
   if (
-    minFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR)) ||
-    maxFeeNumerator.gt(maxAllowedFeeNumerator)
+    minFeeNumerator < BigInt(MIN_FEE_NUMERATOR) ||
+    maxFeeNumerator > maxAllowedFeeNumerator
   ) {
     throw new ExceedMaxFeeBpsError();
   }
@@ -194,22 +195,21 @@ export function validateFeeMarketCapScheduler(
 
 /**
  * Validates whether the base fee is static for market cap fee scheduler, based on scheduler's expiration
- * @param currentPoint - The current point as BN.
- * @param activationPoint - The activation point as BN.
- * @param schedulerExpirationDuration - The scheduler expiration duration as BN.
+ * @param currentPoint - The current point as bigint.
+ * @param activationPoint - The activation point as bigint.
+ * @param schedulerExpirationDuration - The scheduler expiration duration as bigint.
  * @returns True if the base fee is static, otherwise false.
  */
 export function validateFeeMarketCapBaseFeeIsStatic(
-  currentPoint: BN,
-  activationPoint: BN,
-  schedulerExpirationDuration: BN,
+  currentPoint: bigint,
+  activationPoint: bigint,
+  schedulerExpirationDuration: bigint,
 ): boolean {
   // schedulerExpirationPoint = activationPoint + schedulerExpirationDuration
-  const schedulerExpirationPoint = activationPoint.add(
-    schedulerExpirationDuration,
-  );
+  const schedulerExpirationPoint =
+    activationPoint + schedulerExpirationDuration;
 
-  return currentPoint.gt(schedulerExpirationPoint);
+  return currentPoint > schedulerExpirationPoint;
 }
 
 /**
@@ -219,12 +219,12 @@ export function validateFeeMarketCapBaseFeeIsStatic(
  * @returns Validation result
  */
 export function validateFeeRateLimiter(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   feeVersion: number,
 ): boolean {
   if (
-    cliffFeeNumerator.lt(new BN(MIN_FEE_NUMERATOR)) ||
-    cliffFeeNumerator.gt(getMaxFeeNumerator(feeVersion))
+    cliffFeeNumerator < BigInt(MIN_FEE_NUMERATOR) ||
+    cliffFeeNumerator > getMaxFeeNumerator(feeVersion)
   ) {
     throw new InvalidFeeRateLimiterError(
       "cliffFeeNumerator out of valid range",
@@ -239,8 +239,11 @@ export function validateFeeRateLimiter(
  * @param denominator - The denominator of the fee fraction
  * @throws Error if the fee fraction is invalid
  */
-export function validateFeeFraction(numerator: BN, denominator: BN): void {
-  if (denominator.isZero() || numerator.gte(denominator)) {
+export function validateFeeFraction(
+  numerator: bigint,
+  denominator: bigint,
+): void {
+  if (denominator === 0n || numerator >= denominator) {
     throw new InvalidFeeError();
   }
 }
@@ -283,18 +286,18 @@ export function validateActivationType(activationType: number): void {
  */
 export function validatePriceRange(
   collectFeeMode: CollectFeeMode,
-  sqrtMinPrice: BN,
-  sqrtMaxPrice: BN,
+  sqrtMinPrice: bigint,
+  sqrtMaxPrice: bigint,
 ): void {
   if (collectFeeMode === CollectFeeMode.Compounding) {
     return;
   }
 
-  if (sqrtMinPrice.lt(MIN_SQRT_PRICE) || sqrtMaxPrice.gt(MAX_SQRT_PRICE)) {
+  if (sqrtMinPrice < MIN_SQRT_PRICE || sqrtMaxPrice > MAX_SQRT_PRICE) {
     throw new InvalidPriceRangeError();
   }
 
-  if (sqrtMinPrice.gte(sqrtMaxPrice)) {
+  if (sqrtMinPrice >= sqrtMaxPrice) {
     throw new InvalidPriceRangeError();
   }
 }
@@ -311,16 +314,16 @@ export function validatePriceRange(
  */
 export function validateInitialSqrtPrice(
   collectFeeMode: CollectFeeMode,
-  initSqrtPrice: BN,
-  sqrtMinPrice: BN,
-  sqrtMaxPrice: BN,
+  initSqrtPrice: bigint,
+  sqrtMinPrice: bigint,
+  sqrtMaxPrice: bigint,
 ): void {
   if (collectFeeMode === CollectFeeMode.Compounding) {
-    if (initSqrtPrice.lt(MIN_SQRT_PRICE) || initSqrtPrice.gt(MAX_SQRT_PRICE)) {
+    if (initSqrtPrice < MIN_SQRT_PRICE || initSqrtPrice > MAX_SQRT_PRICE) {
       throw new InvalidPriceRangeError();
     }
   } else {
-    if (initSqrtPrice.lt(sqrtMinPrice) || initSqrtPrice.gt(sqrtMaxPrice)) {
+    if (initSqrtPrice < sqrtMinPrice || initSqrtPrice > sqrtMaxPrice) {
       throw new InvalidPriceRangeError();
     }
   }
@@ -359,7 +362,7 @@ export function validateDynamicFee(dynamicFee: DynamicFee): void {
     throw new InvalidDynamicFeeParametersError();
   }
 
-  if (!dynamicFee.binStepU128.eq(BIN_STEP_BPS_U128_DEFAULT)) {
+  if (dynamicFee.binStepU128 !== BIN_STEP_BPS_U128_DEFAULT) {
     throw new InvalidDynamicFeeParametersError();
   }
 
@@ -431,14 +434,14 @@ export function validatePoolFees(
 export function validateCustomizablePoolParams(params: {
   collectFeeMode: number;
   activationType: number;
-  sqrtMinPrice: BN;
-  sqrtMaxPrice: BN;
-  initSqrtPrice: BN;
-  liquidityDelta: BN;
-  tokenAAmount: BN;
-  tokenBAmount: BN;
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
+  sqrtMinPrice: bigint;
+  sqrtMaxPrice: bigint;
+  initSqrtPrice: bigint;
+  liquidityDelta: bigint;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
+  tokenAMint: Address;
+  tokenBMint: Address;
   poolFees: PoolFeesParams;
 }): void {
   const {
@@ -465,19 +468,19 @@ export function validateCustomizablePoolParams(params: {
   validatePriceRange(cfm, sqrtMinPrice, sqrtMaxPrice);
   validateInitialSqrtPrice(cfm, initSqrtPrice, sqrtMinPrice, sqrtMaxPrice);
 
-  if (liquidityDelta.lte(new BN(0))) {
+  if (liquidityDelta <= 0n) {
     throw new InvalidMinimumLiquidityError();
   }
 
   if (cfm === CollectFeeMode.Compounding) {
-    if (liquidityDelta.lte(DEAD_LIQUIDITY)) {
+    if (liquidityDelta <= DEAD_LIQUIDITY) {
       throw new InvalidMinimumLiquidityError(
         "Compounding pool liquidity must be greater than DEAD_LIQUIDITY",
       );
     }
   }
 
-  if (tokenAAmount.lte(new BN(0)) && tokenBAmount.lte(new BN(0))) {
+  if (tokenAAmount <= 0n && tokenBAmount <= 0n) {
     throw new AmountIsZeroError();
   }
 
@@ -492,10 +495,10 @@ export function validateCustomizablePoolParams(params: {
  * @throws UnsupportedNativeMintToken2022Error if either mint is Token-2022 wrapped SOL.
  */
 export function validateTokenMints(
-  tokenAMint: PublicKey,
-  tokenBMint: PublicKey,
+  tokenAMint: Address,
+  tokenBMint: Address,
 ): void {
-  if (tokenAMint.equals(tokenBMint)) {
+  if (tokenAMint === tokenBMint) {
     throw new SameTokenMintsError();
   }
 
@@ -506,8 +509,8 @@ export function validateTokenMints(
 /**
  * Rejects Token-2022 wrapped SOL. On-chain this check cannot be skipped.
  */
-export function validateNotNativeMintToken2022(mint: PublicKey): void {
-  if (mint.equals(NATIVE_MINT_2022)) {
+export function validateNotNativeMintToken2022(mint: Address): void {
+  if (mint === NATIVE_MINT_2022) {
     throw new UnsupportedNativeMintToken2022Error();
   }
 }
@@ -517,22 +520,22 @@ export function validateNotNativeMintToken2022(mint: PublicKey): void {
  * @throws Error if any parameter is invalid.
  */
 export function validateCreatePoolParams(params: {
-  tokenAMint: PublicKey;
-  tokenBMint: PublicKey;
-  liquidityDelta: BN;
-  tokenAAmount: BN;
-  tokenBAmount: BN;
+  tokenAMint: Address;
+  tokenBMint: Address;
+  liquidityDelta: bigint;
+  tokenAAmount: bigint;
+  tokenBAmount: bigint;
 }): void {
   const { tokenAMint, tokenBMint, liquidityDelta, tokenAAmount, tokenBAmount } =
     params;
 
   validateTokenMints(tokenAMint, tokenBMint);
 
-  if (liquidityDelta.lte(new BN(0))) {
+  if (liquidityDelta <= 0n) {
     throw new InvalidMinimumLiquidityError();
   }
 
-  if (tokenAAmount.lte(new BN(0)) && tokenBAmount.lte(new BN(0))) {
+  if (tokenAAmount <= 0n && tokenBAmount <= 0n) {
     throw new AmountIsZeroError();
   }
 }
@@ -541,8 +544,8 @@ export function validateCreatePoolParams(params: {
  * Validates addLiquidity parameters.
  * @throws InvalidParametersError if liquidityDelta is not positive.
  */
-export function validateAddLiquidityParams(liquidityDelta: BN): void {
-  if (liquidityDelta.lte(new BN(0))) {
+export function validateAddLiquidityParams(liquidityDelta: bigint): void {
+  if (liquidityDelta <= 0n) {
     throw new InvalidParametersError("liquidityDelta must be greater than 0");
   }
 }
@@ -551,8 +554,8 @@ export function validateAddLiquidityParams(liquidityDelta: BN): void {
  * Validates removeLiquidity parameters.
  * @throws InvalidParametersError if liquidityDelta is not positive.
  */
-export function validateRemoveLiquidityParams(liquidityDelta: BN): void {
-  if (liquidityDelta.lte(new BN(0))) {
+export function validateRemoveLiquidityParams(liquidityDelta: bigint): void {
+  if (liquidityDelta <= 0n) {
     throw new InvalidParametersError("liquidityDelta must be greater than 0");
   }
 }
@@ -625,9 +628,9 @@ export function validateSplitPosition2Params(numerator: number): void {
  */
 export function validateLockPositionParams(params: {
   numberOfPeriod: number;
-  periodFrequency: BN;
-  cliffUnlockLiquidity: BN;
-  liquidityPerPeriod: BN;
+  periodFrequency: bigint;
+  cliffUnlockLiquidity: bigint;
+  liquidityPerPeriod: bigint;
 }): void {
   const {
     numberOfPeriod,
@@ -641,17 +644,16 @@ export function validateLockPositionParams(params: {
   }
 
   if (numberOfPeriod > 0) {
-    if (periodFrequency.lte(new BN(0)) || liquidityPerPeriod.lte(new BN(0))) {
+    if (periodFrequency <= 0n || liquidityPerPeriod <= 0n) {
       throw new InvalidVestingInfoError(
         "periodFrequency and liquidityPerPeriod must be greater than 0 when numberOfPeriod > 0",
       );
     }
   }
 
-  const totalLockAmount = cliffUnlockLiquidity.add(
-    liquidityPerPeriod.muln(numberOfPeriod),
-  );
-  if (totalLockAmount.lte(new BN(0))) {
+  const totalLockAmount =
+    cliffUnlockLiquidity + liquidityPerPeriod * BigInt(numberOfPeriod);
+  if (totalLockAmount <= 0n) {
     throw new InvalidVestingInfoError(
       "Total lock amount must be greater than 0",
     );
@@ -674,10 +676,10 @@ export function validateRewardIndex(rewardIndex: number): void {
  * Validates a reward duration is within the allowed range.
  * @throws InvalidRewardDurationError if duration is out of range.
  */
-export function validateRewardDuration(rewardDuration: BN): void {
+export function validateRewardDuration(rewardDuration: bigint): void {
   if (
-    rewardDuration.lt(new BN(MIN_REWARD_DURATION)) ||
-    rewardDuration.gt(new BN(MAX_REWARD_DURATION))
+    rewardDuration < BigInt(MIN_REWARD_DURATION) ||
+    rewardDuration > BigInt(MAX_REWARD_DURATION)
   ) {
     throw new InvalidRewardDurationError(
       `rewardDuration must be between ${MIN_REWARD_DURATION} and ${MAX_REWARD_DURATION} seconds`,

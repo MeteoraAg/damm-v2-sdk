@@ -1,7 +1,7 @@
-import { Keypair } from "@solana/web3.js";
+import { createKeyPairSignerFromBytes } from "@solana/kit";
 
 // bossj3JvwiNK7pvjr149DqdtJxf2gdygbcmEPTkb2F1
-export const LOCAL_ADMIN_KEYPAIR = Keypair.fromSecretKey(
+export const LOCAL_ADMIN_KEYPAIR = await createKeyPairSignerFromBytes(
   Uint8Array.from([
     230, 207, 238, 109, 95, 154, 47, 93, 183, 250, 147, 189, 87, 15, 117, 184,
     44, 91, 94, 231, 126, 140, 238, 134, 29, 58, 8, 182, 88, 22, 113, 234, 8,

@@ -1,19 +1,47 @@
-import { BN } from "@coral-xyz/anchor";
 import {
-  calculateFee,
-  getEpochFee,
-  getTransferFeeConfig,
-  MAX_FEE_BASIS_POINTS,
-  Mint,
-  TransferFee,
-  TOKEN_2022_PROGRAM_ID,
-  unpackMint,
-} from "@solana/spl-token";
-import { Connection, PublicKey } from "@solana/web3.js";
+  fetchEncodedAccount,
+  unwrapOption,
+  type Account,
+  type Address,
+} from "@solana/kit";
+import {
+  decodeMint,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  type Mint,
+  type TransferFee,
+} from "@solana-program/token-2022";
+import type { CpAmmRpc } from "../types";
+
+const MAX_FEE_BASIS_POINTS = 10_000;
+const ONE_IN_BASIS_POINTS = 10_000n;
 
 interface TransferFeeIncludedAmount {
-  amount: BN;
-  transferFee: BN;
+  amount: bigint;
+  transferFee: bigint;
+}
+
+function getEpochFee(
+  mint: Account<Mint>,
+  currentEpoch: bigint,
+): TransferFee | null {
+  const transferFeeConfig = unwrapOption(mint.data.extensions)?.find(
+    (extension) => extension.__kind === "TransferFeeConfig",
+  );
+  if (!transferFeeConfig) {
+    return null;
+  }
+  return currentEpoch >= transferFeeConfig.newerTransferFee.epoch
+    ? transferFeeConfig.newerTransferFee
+    : transferFeeConfig.olderTransferFee;
+}
+
+function calculateFee(transferFee: TransferFee, preFeeAmount: bigint): bigint {
+  if (transferFee.transferFeeBasisPoints === 0 || preFeeAmount === 0n) {
+    return 0n;
+  }
+  const numerator = preFeeAmount * BigInt(transferFee.transferFeeBasisPoints);
+  const rawFee = (numerator + ONE_IN_BASIS_POINTS - 1n) / ONE_IN_BASIS_POINTS;
+  return rawFee > transferFee.maximumFee ? transferFee.maximumFee : rawFee;
 }
 
 /**
@@ -22,34 +50,32 @@ interface TransferFeeIncludedAmount {
  * @param postFeeAmount - The post fee amount
  * @returns The pre fee amount
  */
-function calculatePreFeeAmount(transferFee: TransferFee, postFeeAmount: BN) {
-  if (postFeeAmount.isZero()) {
-    return new BN(0);
+function calculatePreFeeAmount(
+  transferFee: TransferFee,
+  postFeeAmount: bigint,
+) {
+  if (postFeeAmount === 0n) {
+    return 0n;
   }
 
   if (transferFee.transferFeeBasisPoints === 0) {
     return postFeeAmount;
   }
 
-  const maximumFee = new BN(transferFee.maximumFee.toString());
+  const maximumFee = transferFee.maximumFee;
 
   if (transferFee.transferFeeBasisPoints === MAX_FEE_BASIS_POINTS) {
-    return postFeeAmount.add(maximumFee);
+    return postFeeAmount + maximumFee;
   }
 
-  const ONE_IN_BASIS_POINTS = new BN(MAX_FEE_BASIS_POINTS);
-  const numerator = postFeeAmount.mul(ONE_IN_BASIS_POINTS);
-  const denominator = ONE_IN_BASIS_POINTS.sub(
-    new BN(transferFee.transferFeeBasisPoints),
-  );
+  const numerator = postFeeAmount * ONE_IN_BASIS_POINTS;
+  const denominator =
+    ONE_IN_BASIS_POINTS - BigInt(transferFee.transferFeeBasisPoints);
 
-  const rawPreFeeAmount = numerator
-    .add(denominator)
-    .sub(new BN(1))
-    .div(denominator);
+  const rawPreFeeAmount = (numerator + denominator - 1n) / denominator;
 
-  if (rawPreFeeAmount.sub(postFeeAmount).gte(maximumFee)) {
-    return postFeeAmount.add(maximumFee);
+  if (rawPreFeeAmount - postFeeAmount >= maximumFee) {
+    return postFeeAmount + maximumFee;
   }
 
   return rawPreFeeAmount;
@@ -61,11 +87,9 @@ function calculatePreFeeAmount(transferFee: TransferFee, postFeeAmount: BN) {
  * @param postFeeAmount - The post fee amount
  * @returns The inverse fee
  */
-function calculateInverseFee(transferFee: TransferFee, postFeeAmount: BN) {
+function calculateInverseFee(transferFee: TransferFee, postFeeAmount: bigint) {
   const preFeeAmount = calculatePreFeeAmount(transferFee, postFeeAmount);
-  return new BN(
-    calculateFee(transferFee, BigInt(preFeeAmount.toString())).toString(),
-  );
+  return calculateFee(transferFee, preFeeAmount);
 }
 
 /**
@@ -76,34 +100,32 @@ function calculateInverseFee(transferFee: TransferFee, postFeeAmount: BN) {
  * @returns The transfer fee included amount
  */
 export function calculateTransferFeeIncludedAmount(
-  transferFeeExcludedAmount: BN,
-  mint: Mint,
-  currentEpoch: number,
+  transferFeeExcludedAmount: bigint,
+  mint: Account<Mint>,
+  currentEpoch: bigint,
 ): TransferFeeIncludedAmount {
-  if (transferFeeExcludedAmount.isZero()) {
+  if (transferFeeExcludedAmount === 0n) {
     return {
-      amount: new BN(0),
-      transferFee: new BN(0),
+      amount: 0n,
+      transferFee: 0n,
     };
   }
 
-  const transferFeeConfig = getTransferFeeConfig(mint);
+  const epochFee = getEpochFee(mint, currentEpoch);
 
-  if (transferFeeConfig === null) {
+  if (epochFee === null) {
     return {
       amount: transferFeeExcludedAmount,
-      transferFee: new BN(0),
+      transferFee: 0n,
     };
   }
-
-  const epochFee = getEpochFee(transferFeeConfig, BigInt(currentEpoch));
 
   const transferFee =
     epochFee.transferFeeBasisPoints == MAX_FEE_BASIS_POINTS
-      ? new BN(epochFee.maximumFee.toString())
+      ? epochFee.maximumFee
       : calculateInverseFee(epochFee, transferFeeExcludedAmount);
 
-  const transferFeeIncludedAmount = transferFeeExcludedAmount.add(transferFee);
+  const transferFeeIncludedAmount = transferFeeExcludedAmount + transferFee;
 
   return {
     amount: transferFeeIncludedAmount,
@@ -112,8 +134,8 @@ export function calculateTransferFeeIncludedAmount(
 }
 
 interface TransferFeeExcludedAmount {
-  amount: BN;
-  transferFee: BN;
+  amount: bigint;
+  transferFee: bigint;
 }
 
 /**
@@ -124,34 +146,23 @@ interface TransferFeeExcludedAmount {
  * @returns The transfer fee excluded amount
  */
 export function calculateTransferFeeExcludedAmount(
-  transferFeeIncludedAmount: BN,
-  mint: Mint,
-  currentEpoch: number,
+  transferFeeIncludedAmount: bigint,
+  mint: Account<Mint>,
+  currentEpoch: bigint,
 ): TransferFeeExcludedAmount {
-  const transferFeeConfig = getTransferFeeConfig(mint);
-  if (transferFeeConfig === null) {
+  const epochFee = getEpochFee(mint, currentEpoch);
+  if (epochFee === null) {
     return {
       amount: transferFeeIncludedAmount,
-      transferFee: new BN(0),
+      transferFee: 0n,
     };
   }
 
-  const transferFeeIncludedAmountN = BigInt(
-    transferFeeIncludedAmount.toString(),
-  );
-
-  const transferFee = calculateFee(
-    getEpochFee(transferFeeConfig, BigInt(currentEpoch)),
-    transferFeeIncludedAmountN,
-  );
-
-  const transferFeeExcludedAmount = new BN(
-    (transferFeeIncludedAmountN - transferFee).toString(),
-  );
+  const transferFee = calculateFee(epochFee, transferFeeIncludedAmount);
 
   return {
-    amount: transferFeeExcludedAmount,
-    transferFee: new BN(transferFee.toString()),
+    amount: transferFeeIncludedAmount - transferFee,
+    transferFee,
   };
 }
 
@@ -159,8 +170,8 @@ export function calculateTransferFeeExcludedAmount(
  * Interface for transfer hook extension state
  */
 export interface TransferHookState {
-  authority: string;
-  programId: string;
+  authority: Address;
+  programId: Address;
 }
 
 /**
@@ -168,51 +179,39 @@ export interface TransferHookState {
  * Transfer hooks prevent permissionless pool creation as they require
  * the hook program to approve transfers, which pool creation cannot satisfy.
  *
- * @param connection - The connection to the Solana cluster
+ * @param rpc - The RPC
  * @param mint - The mint address to check
  * @returns Object containing whether transfer hook exists and its state if found
  */
 export async function hasTransferHookExtension(
-  connection: Connection,
-  mint: PublicKey,
+  rpc: CpAmmRpc,
+  mint: Address,
 ): Promise<{
   hasTransferHook: boolean;
   transferHookState?: TransferHookState;
 }> {
   try {
     // First check if it's a Token 2022 mint
-    const mintAccountInfo = await connection.getAccountInfo(mint);
-    if (!mintAccountInfo) {
+    const mintAccount = await fetchEncodedAccount(rpc, mint);
+    if (
+      !mintAccount.exists ||
+      mintAccount.programAddress !== TOKEN_2022_PROGRAM_ADDRESS
+    ) {
       return { hasTransferHook: false };
     }
 
-    const isToken2022 = mintAccountInfo.owner.equals(TOKEN_2022_PROGRAM_ID);
-    if (!isToken2022) {
-      return { hasTransferHook: false };
-    }
+    const transferHookExtension = unwrapOption(
+      decodeMint(mintAccount).data.extensions,
+    )?.find((extension) => extension.__kind === "TransferHook");
 
-    // Try to get parsed account info which includes extensions
-    const parsedInfo = await connection.getParsedAccountInfo(mint);
-    if (parsedInfo.value && "parsed" in parsedInfo.value.data) {
-      const parsedData = parsedInfo.value.data.parsed;
-      if (parsedData && parsedData.info && parsedData.info.extensions) {
-        const extensions = parsedData.info.extensions;
-
-        // Check if transferHook extension exists
-        const transferHookExtension = extensions.find(
-          (ext: any) => ext.extension === "transferHook",
-        );
-
-        if (transferHookExtension && transferHookExtension.state) {
-          return {
-            hasTransferHook: true,
-            transferHookState: {
-              authority: transferHookExtension.state.authority,
-              programId: transferHookExtension.state.programId,
-            },
-          };
-        }
-      }
+    if (transferHookExtension) {
+      return {
+        hasTransferHook: true,
+        transferHookState: {
+          authority: transferHookExtension.authority,
+          programId: transferHookExtension.programId,
+        },
+      };
     }
 
     return { hasTransferHook: false };
@@ -227,24 +226,24 @@ export async function hasTransferHookExtension(
  * Validates that tokens don't have transfer hook extensions before pool creation
  * Throws an error if either token has a transfer hook extension
  *
- * @param connection - The connection to the Solana cluster
+ * @param rpc - The RPC
  * @param tokenAMint - The first token mint address
  * @param tokenBMint - The second token mint address
  * @throws Error if either token has a transfer hook extension
  */
 export async function validateNoTransferHook(
-  connection: Connection,
-  tokenAMint: PublicKey,
-  tokenBMint: PublicKey,
+  rpc: CpAmmRpc,
+  tokenAMint: Address,
+  tokenBMint: Address,
 ): Promise<void> {
   const [tokenACheck, tokenBCheck] = await Promise.all([
-    hasTransferHookExtension(connection, tokenAMint),
-    hasTransferHookExtension(connection, tokenBMint),
+    hasTransferHookExtension(rpc, tokenAMint),
+    hasTransferHookExtension(rpc, tokenBMint),
   ]);
 
   if (tokenACheck.hasTransferHook) {
     throw new Error(
-      `Token A (${tokenAMint.toBase58()}) has a transfer hook extension. ` +
+      `Token A (${tokenAMint}) has a transfer hook extension. ` +
         `Transfer hook might prevent permissionless pool creation. ` +
         `Transfer hook program: ${tokenACheck.transferHookState?.programId}`,
     );
@@ -252,7 +251,7 @@ export async function validateNoTransferHook(
 
   if (tokenBCheck.hasTransferHook) {
     throw new Error(
-      `Token B (${tokenBMint.toBase58()}) has a transfer hook extension. ` +
+      `Token B (${tokenBMint}) has a transfer hook extension. ` +
         `Transfer hook might prevent permissionless pool creation. ` +
         `Transfer hook program: ${tokenBCheck.transferHookState?.programId}`,
     );

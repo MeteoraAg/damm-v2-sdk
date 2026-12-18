@@ -1,36 +1,29 @@
-import { BN } from "@coral-xyz/anchor";
 import {
   BASIS_POINT_MAX,
   DEAD_LIQUIDITY,
   LIQUIDITY_SCALE,
   TOTAL_REWARD_SCALE,
   U128_MAX,
-  U256_MODULUS,
   U64_MAX,
-  U64_MODULUS,
 } from "../constants";
 import { MathOverflowError } from "../errors";
 import { validateRewardIndex } from "./validation";
+import type { ReadonlyUint8Array } from "@solana/kit";
 import Decimal from "decimal.js";
-import {
-  CollectFeeMode,
-  PoolState,
-  PositionState,
-  RewardInfo,
-  SwapMode,
-} from "../types";
+import type { RewardInfo } from "../generated";
+import { CollectFeeMode, PoolState, PositionState, SwapMode } from "../types";
 
 /**
  * It takes an amount and a slippage rate, and returns the maximum amount that can be received with
  * that slippage rate
- * @param {BN} amount - The amount of tokens you want to buy.
+ * @param {bigint} amount - The amount of tokens you want to buy.
  * @param {number} rate - The maximum percentage of slippage you're willing to accept. (Max to 2 decimal place)
  * @returns The maximum amount of tokens that can be bought with the given amount of ETH, given the
  * slippage rate.
  */
-export const getMaxAmountWithSlippage = (amount: BN, rate: number) => {
+export const getMaxAmountWithSlippage = (amount: bigint, rate: number) => {
   const slippage = ((100 + rate) / 100) * BASIS_POINT_MAX;
-  return amount.mul(new BN(slippage)).div(new BN(BASIS_POINT_MAX));
+  return (amount * BigInt(Math.trunc(slippage))) / BigInt(BASIS_POINT_MAX);
 };
 
 /**
@@ -38,27 +31,27 @@ export const getMaxAmountWithSlippage = (amount: BN, rate: number) => {
  * For ExactIn/PartialFill: returns minimum amount out.
  * For ExactOut: returns maximum amount in.
  *
- * @param {BN} amount - The base amount (outputAmount for ExactIn/PartialFill, includedFeeInputAmount for ExactOut)
+ * @param {bigint} amount - The base amount (outputAmount for ExactIn/PartialFill, includedFeeInputAmount for ExactOut)
  * @param {number} slippageBps - Slippage in basis points (1% = 100)
  * @param {SwapMode} swapMode - Swap mode (ExactIn, PartialFill, ExactOut)
- * @returns {BN} - Minimum amount out (for ExactIn/PartialFill) or maximum amount in (for ExactOut)
+ * @returns {bigint} - Minimum amount out (for ExactIn/PartialFill) or maximum amount in (for ExactOut)
  */
 export const getAmountWithSlippage = (
-  amount: BN,
+  amount: bigint,
   slippageBps: number,
   swapMode: SwapMode,
-): BN => {
-  let result: BN;
+): bigint => {
+  let result: bigint;
 
   if (slippageBps > 0) {
     if (swapMode === SwapMode.ExactOut) {
       // maximum amount in: amount * (10000 + slippageBps) / 10000
-      const slippageFactor = new BN(BASIS_POINT_MAX + slippageBps);
-      result = amount.mul(slippageFactor).div(new BN(BASIS_POINT_MAX));
+      const slippageFactor = BigInt(Math.trunc(BASIS_POINT_MAX + slippageBps));
+      result = (amount * slippageFactor) / BigInt(BASIS_POINT_MAX);
     } else {
       // minimum amount out: amount * (10000 - slippageBps) / 10000
-      const slippageFactor = new BN(BASIS_POINT_MAX - slippageBps);
-      result = amount.mul(slippageFactor).div(new BN(BASIS_POINT_MAX));
+      const slippageFactor = BigInt(Math.trunc(BASIS_POINT_MAX - slippageBps));
+      result = (amount * slippageFactor) / BigInt(BASIS_POINT_MAX);
     }
   } else {
     result = amount;
@@ -79,17 +72,17 @@ export const getAmountWithSlippage = (
  * @returns Price impact as a percentage (e.g., 1.5 means 1.5% worse than spot price)
  */
 export const getPriceImpact = (
-  amountIn: BN,
-  amountOut: BN,
-  currentSqrtPrice: BN,
+  amountIn: bigint,
+  amountOut: bigint,
+  currentSqrtPrice: bigint,
   aToB: boolean,
   tokenADecimal: number,
   tokenBDecimal: number,
 ): Decimal => {
-  if (amountIn.eq(new BN(0))) {
+  if (amountIn === 0n) {
     return new Decimal(0);
   }
-  if (amountOut.eq(new BN(0))) {
+  if (amountOut === 0n) {
     throw new Error("Amount out must be greater than 0");
   }
 
@@ -136,8 +129,8 @@ export const getPriceImpact = (
  * @returns Price change as a percentage (e.g., 1.5 means 1.5% change)
  */
 export const getPriceChange = (
-  nextSqrtPrice: BN,
-  currentSqrtPrice: BN,
+  nextSqrtPrice: bigint,
+  currentSqrtPrice: bigint,
 ): number => {
   // price = (sqrtPrice)^2 * 10 ** (base_decimal - quote_decimal) / 2^128
   // k = 10^(base_decimal - quote_decimal) / 2^128
@@ -145,13 +138,11 @@ export const getPriceChange = (
   // priceB = (sqrtPriceB)^2 * k
   // => price_change = k * abs ( (sqrtPriceA)^2 - (sqrtPriceB)^2  )  * 100 /  (sqrtPriceB)^2 * k
   // => price_change = abs ( (sqrtPriceA)^2 - (sqrtPriceB)^2  )  * 100 / (sqrtPriceB)^2
-  const diff = nextSqrtPrice
-    .pow(new BN(2))
-    .sub(currentSqrtPrice.pow(new BN(2)))
-    .abs();
+  const diff = nextSqrtPrice ** 2n - currentSqrtPrice ** 2n;
 
   return new Decimal(diff.toString())
-    .div(new Decimal(currentSqrtPrice.pow(new BN(2)).toString()))
+    .abs()
+    .div(new Decimal((currentSqrtPrice ** 2n).toString()))
     .mul(100)
     .toNumber();
 };
@@ -169,7 +160,7 @@ export const getPriceChange = (
  * @returns The price
  */
 export const getPriceFromSqrtPrice = (
-  sqrtPrice: BN,
+  sqrtPrice: bigint,
   tokenADecimal: number,
   tokenBDecimal: number,
 ): Decimal => {
@@ -199,7 +190,7 @@ export const getSqrtPriceFromPrice = (
   price: string,
   tokenADecimal: number,
   tokenBDecimal: number,
-): BN => {
+): bigint => {
   const decimalPrice = new Decimal(price);
 
   const adjustedByDecimals = decimalPrice.div(
@@ -210,54 +201,61 @@ export const getSqrtPriceFromPrice = (
 
   const sqrtValueQ64 = sqrtValue.mul(Decimal.pow(2, 64));
 
-  return new BN(sqrtValueQ64.floor().toFixed());
+  return BigInt(sqrtValueQ64.floor().toFixed());
 };
 
-export function readU256Le(bytes: ArrayLike<number>): BN {
-  return new BN(Buffer.from(bytes).reverse());
+export function readU256Le(bytes: ReadonlyUint8Array): bigint {
+  return bytes.reduceRight((value, byte) => (value << 8n) | BigInt(byte), 0n);
 }
 
-export function wrappingAddU256(value: BN, delta: BN): BN {
-  return value.add(delta).umod(U256_MODULUS);
+export function wrappingAddU256(value: bigint, delta: bigint): bigint {
+  return BigInt.asUintN(256, value + delta);
 }
 
-export function wrappingSubU256(value: BN, checkpoint: BN): BN {
-  return value.sub(checkpoint).umod(U256_MODULUS);
+export function wrappingSubU256(value: bigint, checkpoint: bigint): bigint {
+  return BigInt.asUintN(256, value - checkpoint);
 }
 
 export function calculatePositionFeeOrReward(
-  positionLiquidity: BN,
-  tokenPerLiquidityDelta: BN,
+  positionLiquidity: bigint,
+  tokenPerLiquidityDelta: bigint,
   offset: number,
-): BN {
-  const shifted = positionLiquidity.mul(tokenPerLiquidityDelta).shrn(offset);
-  return shifted.gt(U64_MAX) ? U64_MAX : shifted;
+): bigint {
+  const shifted =
+    (positionLiquidity * tokenPerLiquidityDelta) >> BigInt(offset);
+  return shifted > U64_MAX ? U64_MAX : shifted;
 }
 
-export function saturatingAddU64(pending: BN, amount: BN): BN {
-  const sum = pending.add(amount);
-  return sum.gt(U64_MAX) ? U64_MAX : sum;
+export function saturatingAddU64(pending: bigint, amount: bigint): bigint {
+  const sum = pending + amount;
+  return sum > U64_MAX ? U64_MAX : sum;
 }
 
-export function wrappingSubU64(value: BN, checkpoint: BN): BN {
-  return value.sub(checkpoint).umod(U64_MODULUS);
+export function wrappingSubU64(value: bigint, checkpoint: bigint): bigint {
+  return BigInt.asUintN(64, value - checkpoint);
 }
 
-export function mulShr256WrappingU64(x: BN, y: BN, offset: number): BN {
-  return x.mul(y).shrn(offset).umod(U64_MODULUS);
+export function mulShr256WrappingU64(
+  x: bigint,
+  y: bigint,
+  offset: number,
+): bigint {
+  return BigInt.asUintN(64, (x * y) >> BigInt(offset));
 }
 
-export function positionLiquidity(positionState: PositionState): BN {
-  return positionState.unlockedLiquidity
-    .add(positionState.vestedLiquidity)
-    .add(positionState.permanentLockedLiquidity);
+export function positionLiquidity(positionState: PositionState): bigint {
+  return (
+    positionState.unlockedLiquidity +
+    positionState.vestedLiquidity +
+    positionState.permanentLockedLiquidity
+  );
 }
 
 export function pendingPositionReward(
   positionState: PositionState,
   rewardIndex: number,
-  rewardPerTokenStored: BN,
-): BN {
+  rewardPerTokenStored: bigint,
+): bigint {
   const userRewardInfo = positionState.rewardInfos[rewardIndex];
   const accrued = calculatePositionFeeOrReward(
     positionLiquidity(positionState),
@@ -284,11 +282,11 @@ export function pendingPositionReward(
 export const getUnClaimLpFee = (
   poolState: PoolState,
   positionState: PositionState,
-  currentTime?: BN,
+  currentTime?: bigint,
 ): {
-  feeTokenA: BN;
-  feeTokenB: BN;
-  rewards: BN[];
+  feeTokenA: bigint;
+  feeTokenB: bigint;
+  rewards: bigint[];
 } => {
   const totalPositionLiquidity = positionLiquidity(positionState);
 
@@ -326,17 +324,18 @@ function quotePositionReward(
   poolState: PoolState,
   positionState: PositionState,
   rewardIndex: number,
-  currentTime?: BN,
-): BN {
+  currentTime?: bigint,
+): bigint {
   const userRewardInfo = positionState.rewardInfos[rewardIndex];
   const poolReward = poolState.rewardInfos[rewardIndex];
   if (!poolReward?.initialized) {
     return userRewardInfo.rewardPendings;
   }
 
-  const rewardPerTokenStored = currentTime
-    ? getRewardPerTokenStore(poolReward, poolState.liquidity, currentTime)
-    : readU256Le(poolReward.rewardPerTokenStored);
+  const rewardPerTokenStored =
+    currentTime !== undefined
+      ? getRewardPerTokenStore(poolReward, poolState.liquidity, currentTime)
+      : readU256Le(poolReward.rewardPerTokenStored);
 
   return pendingPositionReward(
     positionState,
@@ -347,13 +346,16 @@ function quotePositionReward(
 
 // update reward_per_token_store
 // refer this implementation in program: https://github.com/MeteoraAg/damm-v2/blob/689a3264484799d833c505523f4ff4e4990690aa/programs/cp-amm/src/state/pool.rs#L315
-function elapsedRewardSeconds(poolReward: RewardInfo, currentTime: BN): BN {
-  const lastTimeRewardApplicable = BN.min(
-    currentTime,
-    poolReward.rewardDurationEnd,
-  );
-  const timePeriod = lastTimeRewardApplicable.sub(poolReward.lastUpdateTime);
-  if (timePeriod.isNeg()) {
+function elapsedRewardSeconds(
+  poolReward: RewardInfo,
+  currentTime: bigint,
+): bigint {
+  const lastTimeRewardApplicable =
+    currentTime < poolReward.rewardDurationEnd
+      ? currentTime
+      : poolReward.rewardDurationEnd;
+  const timePeriod = lastTimeRewardApplicable - poolReward.lastUpdateTime;
+  if (timePeriod < 0n) {
     throw new MathOverflowError();
   }
   return timePeriod;
@@ -361,32 +363,32 @@ function elapsedRewardSeconds(poolReward: RewardInfo, currentTime: BN): BN {
 
 function rewardPerTokenDelta(
   poolReward: RewardInfo,
-  poolLiquidity: BN,
-  currentTime: BN,
-): BN {
+  poolLiquidity: bigint,
+  currentTime: bigint,
+): bigint {
   const timePeriod = elapsedRewardSeconds(poolReward, currentTime);
-  if (poolLiquidity.isZero()) {
+  if (poolLiquidity === 0n) {
     const emptySeconds =
-      poolReward.cumulativeSecondsWithEmptyLiquidityReward.add(timePeriod);
-    if (emptySeconds.gt(U64_MAX)) {
+      poolReward.cumulativeSecondsWithEmptyLiquidityReward + timePeriod;
+    if (emptySeconds > U64_MAX) {
       throw new MathOverflowError();
     }
-    return new BN(0);
+    return 0n;
   }
 
-  const currentTotalReward = timePeriod.mul(poolReward.rewardRate);
-  if (currentTotalReward.gt(U128_MAX)) {
+  const currentTotalReward = timePeriod * poolReward.rewardRate;
+  if (currentTotalReward > U128_MAX) {
     throw new MathOverflowError();
   }
 
-  return currentTotalReward.shln(LIQUIDITY_SCALE).div(poolLiquidity);
+  return (currentTotalReward << BigInt(LIQUIDITY_SCALE)) / poolLiquidity;
 }
 
 function getRewardPerTokenStore(
   poolReward: RewardInfo,
-  poolLiquidity: BN,
-  currentTime: BN,
-): BN {
+  poolLiquidity: bigint,
+  currentTime: bigint,
+): bigint {
   const stored = readU256Le(poolReward.rewardPerTokenStored);
   if (!poolReward.initialized) {
     return stored;
@@ -400,15 +402,16 @@ function getRewardPerTokenStore(
 
 function getRewardPerPeriod(
   poolReward: RewardInfo,
-  currentTime: BN,
-  periodTime: BN,
-): BN {
-  const timeRewardApplicable = currentTime.add(periodTime);
-  const period = timeRewardApplicable.lte(poolReward.rewardDurationEnd)
-    ? periodTime
-    : poolReward.rewardDurationEnd.sub(currentTime);
-  const rewardPerPeriod = poolReward.rewardRate.mul(period);
-  if (rewardPerPeriod.gt(U128_MAX)) {
+  currentTime: bigint,
+  periodTime: bigint,
+): bigint {
+  const timeRewardApplicable = currentTime + periodTime;
+  const period =
+    timeRewardApplicable <= poolReward.rewardDurationEnd
+      ? periodTime
+      : poolReward.rewardDurationEnd - currentTime;
+  const rewardPerPeriod = poolReward.rewardRate * period;
+  if (rewardPerPeriod > U128_MAX) {
     throw new MathOverflowError();
   }
 
@@ -419,12 +422,12 @@ function getRewardPerPeriod(
 export function getRewardInfo(
   poolState: PoolState,
   rewardIndex: number,
-  periodTime: BN,
-  currentTime: BN,
+  periodTime: bigint,
+  currentTime: bigint,
 ): {
-  rewardPerPeriod: BN;
-  rewardBalance: BN;
-  totalRewardDistributed: BN;
+  rewardPerPeriod: bigint;
+  rewardBalance: bigint;
+  totalRewardDistributed: bigint;
 } {
   const poolReward = poolState.rewardInfos[rewardIndex];
 
@@ -435,14 +438,13 @@ export function getRewardInfo(
   );
 
   // calculate current reward distributed to user reward.
-  const totalRewardDistributed = rewardPerTokenStore
-    .mul(poolState.liquidity)
-    .shrn(TOTAL_REWARD_SCALE);
+  const totalRewardDistributed =
+    (rewardPerTokenStore * poolState.liquidity) >> BigInt(TOTAL_REWARD_SCALE);
 
-  if (poolReward.rewardDurationEnd.lte(currentTime)) {
+  if (poolReward.rewardDurationEnd <= currentTime) {
     return {
-      rewardPerPeriod: new BN(0),
-      rewardBalance: new BN(0),
+      rewardPerPeriod: 0n,
+      rewardBalance: 0n,
       totalRewardDistributed,
     };
   }
@@ -453,15 +455,15 @@ export function getRewardInfo(
     periodTime,
   );
 
-  const remainTime = poolReward.rewardDurationEnd.sub(currentTime);
-  const rewardBalance = poolReward.rewardRate.mul(remainTime);
-  if (rewardBalance.gt(U128_MAX)) {
+  const remainTime = poolReward.rewardDurationEnd - currentTime;
+  const rewardBalance = poolReward.rewardRate * remainTime;
+  if (rewardBalance > U128_MAX) {
     throw new MathOverflowError();
   }
 
   return {
-    rewardPerPeriod: rewardPerPeriod.shrn(64),
-    rewardBalance: rewardBalance.shrn(64),
+    rewardPerPeriod: rewardPerPeriod >> 64n,
+    rewardBalance: rewardBalance >> 64n,
     totalRewardDistributed,
   };
 }
@@ -472,15 +474,15 @@ export function getUserRewardPending(
   poolState: PoolState,
   positionState: PositionState,
   rewardIndex: number,
-  currentTime: BN,
-  periodTime: BN,
-): { userRewardPerPeriod: BN; userPendingReward: BN } {
+  currentTime: bigint,
+  periodTime: bigint,
+): { userRewardPerPeriod: bigint; userPendingReward: bigint } {
   const poolReward = poolState.rewardInfos[rewardIndex];
   const userRewardInfo = positionState.rewardInfos[rewardIndex];
   if (!poolReward?.initialized) {
     return {
       userPendingReward: userRewardInfo.rewardPendings,
-      userRewardPerPeriod: new BN(0),
+      userRewardPerPeriod: 0n,
     };
   }
 
@@ -496,12 +498,12 @@ export function getUserRewardPending(
   );
 
   if (
-    poolState.liquidity.isZero() ||
-    poolReward.rewardDurationEnd.lte(currentTime)
+    poolState.liquidity === 0n ||
+    poolReward.rewardDurationEnd <= currentTime
   ) {
     return {
       userPendingReward,
-      userRewardPerPeriod: new BN(0),
+      userRewardPerPeriod: 0n,
     };
   }
 
@@ -510,9 +512,8 @@ export function getUserRewardPending(
     currentTime,
     periodTime,
   );
-  const rewardPerTokenStorePerPeriod = rewardPerPeriod
-    .shln(LIQUIDITY_SCALE)
-    .div(poolState.liquidity);
+  const rewardPerTokenStorePerPeriod =
+    (rewardPerPeriod << BigInt(LIQUIDITY_SCALE)) / poolState.liquidity;
 
   return {
     userPendingReward,
@@ -535,17 +536,17 @@ export function getUserRewardPending(
 export function getDeadLiquidityReward(
   poolState: PoolState,
   rewardIndex: number,
-  currentTime: BN,
-): BN {
+  currentTime: bigint,
+): bigint {
   validateRewardIndex(rewardIndex);
 
   if (poolState.collectFeeMode !== CollectFeeMode.Compounding) {
-    return new BN(0);
+    return 0n;
   }
 
   const poolReward = poolState.rewardInfos[rewardIndex];
   if (!poolReward?.initialized) {
-    return new BN(0);
+    return 0n;
   }
 
   const rewardPerTokenStored = getRewardPerTokenStore(

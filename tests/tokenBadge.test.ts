@@ -1,23 +1,29 @@
 import {
-  createInitializeMint2Instruction,
-  createInitializePermanentDelegateInstruction,
-  ExtensionType,
-  getMintLen,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
+  generateKeyPairSigner,
+  getAddressEncoder,
+  lamports,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
 import {
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-} from "@solana/web3.js";
-import BN from "bn.js";
+  getCreateAccountInstruction,
+  SYSTEM_PROGRAM_ADDRESS,
+} from "@solana-program/system";
+import {
+  extension,
+  getInitializeMint2Instruction,
+  getInitializePermanentDelegateInstruction,
+  getMintSize,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  ACCESS_REGISTRY_PROGRAM_ID,
+  ACCESS_REGISTRY_PROGRAM_ADDRESS,
   BaseFeeMode,
   CollectFeeMode,
+  CP_AMM_PROGRAM_ADDRESS,
   CpAmm,
   deriveAccessRegistryTokenBadgeAddress,
   deriveTokenBadgeAddress,
@@ -28,20 +34,16 @@ import {
 import {
   createAndFundWallet,
   createPool,
-  createSvmConnection,
+  createSvmRpc,
   createToken,
-  CP_AMM_PROGRAM_ID,
   DECIMALS,
-  executeTransaction,
   expectProgramError,
   initializeSVM,
-  LiteSVM,
   mintTo,
-  mintToToken2022,
   sendTransaction,
 } from "./helpers";
 
-const TOKEN_BADGE_DISCRIMINATOR = Buffer.from([
+const TOKEN_BADGE_DISCRIMINATOR = new Uint8Array([
   116, 219, 204, 229, 249, 116, 255, 150,
 ]);
 const ACCESS_REGISTRY_TOKEN_BADGE_SIZE = 72;
@@ -51,94 +53,111 @@ const MINT_AMOUNT = BigInt(100_000_000 * 10 ** DECIMALS);
 
 function writeTokenBadge(
   svm: LiteSVM,
-  address: PublicKey,
-  owner: PublicKey,
-  mint: PublicKey,
+  address: Address,
+  programAddress: Address,
+  mint: Address,
   size: number,
 ) {
-  const data = Buffer.alloc(size);
-  TOKEN_BADGE_DISCRIMINATOR.copy(data, 0);
-  mint.toBuffer().copy(data, 8);
-  svm.setAccount(address, {
-    lamports: Number(svm.minimumBalanceForRentExemption(BigInt(size))),
+  const data = new Uint8Array(size);
+  data.set(TOKEN_BADGE_DISCRIMINATOR, 0);
+  data.set(getAddressEncoder().encode(mint), 8);
+  svm.setAccount({
+    address,
+    lamports: lamports(svm.minimumBalanceForRentExemption(BigInt(size))),
     data,
-    owner,
+    programAddress,
     executable: false,
+    space: BigInt(size),
   });
 }
 
-function writeAccessRegistryTokenBadge(svm: LiteSVM, mint: PublicKey) {
+async function writeAccessRegistryTokenBadge(svm: LiteSVM, mint: Address) {
   writeTokenBadge(
     svm,
-    deriveAccessRegistryTokenBadgeAddress(mint),
-    ACCESS_REGISTRY_PROGRAM_ID,
+    await deriveAccessRegistryTokenBadgeAddress(mint),
+    ACCESS_REGISTRY_PROGRAM_ADDRESS,
     mint,
     ACCESS_REGISTRY_TOKEN_BADGE_SIZE,
   );
 }
 
-function writeLegacyTokenBadge(svm: LiteSVM, mint: PublicKey) {
+async function writeLegacyTokenBadge(svm: LiteSVM, mint: Address) {
   writeTokenBadge(
     svm,
-    deriveTokenBadgeAddress(mint),
-    CP_AMM_PROGRAM_ID,
+    await deriveTokenBadgeAddress(mint),
+    CP_AMM_PROGRAM_ADDRESS,
     mint,
     LEGACY_TOKEN_BADGE_SIZE,
   );
 }
 
 /** A Token-2022 mint whose only extension is PermanentDelegate. */
-function createPermanentDelegateMint(svm: LiteSVM, payer: Keypair): PublicKey {
-  const mint = Keypair.generate();
-  const space = getMintLen([ExtensionType.PermanentDelegate]);
-  const transaction = new Transaction().add(
-    SystemProgram.createAccount({
-      fromPubkey: payer.publicKey,
-      newAccountPubkey: mint.publicKey,
-      space,
-      lamports: Number(svm.minimumBalanceForRentExemption(BigInt(space))),
-      programId: TOKEN_2022_PROGRAM_ID,
-    }),
-    createInitializePermanentDelegateInstruction(
-      mint.publicKey,
-      payer.publicKey,
-      TOKEN_2022_PROGRAM_ID,
-    ),
-    createInitializeMint2Instruction(
-      mint.publicKey,
-      DECIMALS,
-      payer.publicKey,
-      null,
-      TOKEN_2022_PROGRAM_ID,
-    ),
+async function createPermanentDelegateMint(
+  svm: LiteSVM,
+  payer: KeyPairSigner,
+): Promise<Address> {
+  const mint = await generateKeyPairSigner();
+  const space = getMintSize([
+    extension("PermanentDelegate", { delegate: payer.address }),
+  ]);
+  await sendTransaction(
+    svm,
+    [
+      getCreateAccountInstruction({
+        payer,
+        newAccount: mint,
+        lamports: svm.minimumBalanceForRentExemption(BigInt(space)),
+        space,
+        programAddress: TOKEN_2022_PROGRAM_ADDRESS,
+      }),
+      getInitializePermanentDelegateInstruction({
+        mint: mint.address,
+        delegate: payer.address,
+      }),
+      getInitializeMint2Instruction(
+        {
+          mint: mint.address,
+          decimals: DECIMALS,
+          mintAuthority: payer.address,
+          freezeAuthority: null,
+        },
+        { programAddress: TOKEN_2022_PROGRAM_ADDRESS },
+      ),
+    ],
+    payer,
   );
-  sendTransaction(svm, transaction, [payer, mint]);
-  return mint.publicKey;
+  return mint.address;
 }
 
 describe("Token badge", () => {
   let svm: LiteSVM;
-  let root: Keypair;
-  let payer: Keypair;
-  let creator: Keypair;
-  let tokenAMint: PublicKey;
-  let tokenBMint: PublicKey;
+  let root: KeyPairSigner;
+  let payer: KeyPairSigner;
+  let creator: KeyPairSigner;
+  let tokenAMint: Address;
+  let tokenBMint: Address;
   let ammInstance: CpAmm;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     svm = initializeSVM();
-    root = createAndFundWallet(svm);
-    payer = createAndFundWallet(svm);
-    creator = createAndFundWallet(svm);
-    ammInstance = new CpAmm(createSvmConnection(svm));
+    root = await createAndFundWallet(svm);
+    payer = await createAndFundWallet(svm);
+    creator = await createAndFundWallet(svm);
+    ammInstance = new CpAmm(createSvmRpc(svm));
 
-    tokenAMint = createPermanentDelegateMint(svm, root);
-    const tokenBKeypair = Keypair.generate();
-    createToken(svm, root, tokenBKeypair, root.publicKey);
-    tokenBMint = tokenBKeypair.publicKey;
+    tokenAMint = await createPermanentDelegateMint(svm, root);
+    tokenBMint = await createToken(svm, root);
 
-    mintToToken2022(svm, root, root, tokenAMint, payer.publicKey, MINT_AMOUNT);
-    mintTo(svm, root, tokenBMint, root, payer.publicKey, MINT_AMOUNT);
+    await mintTo(
+      svm,
+      root,
+      tokenAMint,
+      root,
+      payer.address,
+      MINT_AMOUNT,
+      TOKEN_2022_PROGRAM_ADDRESS,
+    );
+    await mintTo(svm, root, tokenBMint, root, payer.address, MINT_AMOUNT);
   });
 
   async function buildCreatePool() {
@@ -152,9 +171,9 @@ describe("Token badge", () => {
       },
     });
     const collectFeeMode = CollectFeeMode.BothToken;
-    const positionNft = Keypair.generate();
-    const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-    const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+    const positionNft = await generateKeyPairSigner();
+    const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+    const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
     const { liquidityDelta, initSqrtPrice } =
       ammInstance.preparePoolCreationParams({
         tokenAAmount,
@@ -164,10 +183,10 @@ describe("Token badge", () => {
         collectFeeMode,
       });
 
-    const { tx, pool } = await ammInstance.createCustomPool({
-      payer: payer.publicKey,
-      creator: creator.publicKey,
-      positionNft: positionNft.publicKey,
+    const { instructions, pool } = await ammInstance.createCustomPool({
+      payer,
+      creator: creator.address,
+      positionNft,
       tokenAMint,
       tokenBMint,
       tokenAAmount,
@@ -186,112 +205,114 @@ describe("Token badge", () => {
       activationType: 1, // 0 slot, 1 timestamp
       collectFeeMode,
       activationPoint: null,
-      tokenAProgram: TOKEN_2022_PROGRAM_ID,
-      tokenBProgram: TOKEN_PROGRAM_ID,
+      tokenAProgram: TOKEN_2022_PROGRAM_ADDRESS,
+      tokenBProgram: TOKEN_PROGRAM_ADDRESS,
     });
-    return { tx, pool, signers: [payer, positionNft] };
+    return { instructions, pool };
   }
 
-  function poolCreationKeys(tx: Transaction): PublicKey[] {
-    const instruction = tx.instructions.find((ix) =>
-      ix.programId.equals(CP_AMM_PROGRAM_ID),
+  function poolCreationKeys(
+    instructions: Awaited<ReturnType<typeof buildCreatePool>>["instructions"],
+  ): Address[] {
+    const instruction = instructions.find(
+      (ix) => ix.programAddress === CP_AMM_PROGRAM_ADDRESS,
     );
-    return instruction!.keys.map((key) => key.pubkey);
+    return instruction!.accounts!.map((account) => account.address);
   }
 
   it("rejects pool creation without a token badge", async () => {
-    const { tx, signers } = await buildCreatePool();
+    const { instructions } = await buildCreatePool();
 
     await expectProgramError(async () => {
-      executeTransaction(svm, tx, signers);
+      await sendTransaction(svm, instructions, payer);
     }, INVALID_TOKEN_BADGE);
   });
 
   it("creates a pool with an access-registry token badge", async () => {
-    writeAccessRegistryTokenBadge(svm, tokenAMint);
-    const { tx, pool, signers } = await buildCreatePool();
+    await writeAccessRegistryTokenBadge(svm, tokenAMint);
+    const { instructions, pool } = await buildCreatePool();
 
-    expect(poolCreationKeys(tx)).toContainEqual(
-      deriveAccessRegistryTokenBadgeAddress(tokenAMint),
+    expect(poolCreationKeys(instructions)).toContainEqual(
+      await deriveAccessRegistryTokenBadgeAddress(tokenAMint),
     );
-    executeTransaction(svm, tx, signers);
-    expect(svm.getAccount(pool)).not.toBeNull();
+    await sendTransaction(svm, instructions, payer);
+    expect(svm.getAccount(pool).exists).toBe(true);
   });
 
   it("creates a pool with a legacy token badge", async () => {
-    writeLegacyTokenBadge(svm, tokenAMint);
-    const { tx, pool, signers } = await buildCreatePool();
+    await writeLegacyTokenBadge(svm, tokenAMint);
+    const { instructions, pool } = await buildCreatePool();
 
-    expect(poolCreationKeys(tx)).toContainEqual(
-      deriveTokenBadgeAddress(tokenAMint),
+    expect(poolCreationKeys(instructions)).toContainEqual(
+      await deriveTokenBadgeAddress(tokenAMint),
     );
-    executeTransaction(svm, tx, signers);
-    expect(svm.getAccount(pool)).not.toBeNull();
+    await sendTransaction(svm, instructions, payer);
+    expect(svm.getAccount(pool).exists).toBe(true);
   });
 
   it("prefers the access-registry token badge over the legacy one", async () => {
-    writeAccessRegistryTokenBadge(svm, tokenAMint);
-    writeLegacyTokenBadge(svm, tokenAMint);
-    const { tx, pool, signers } = await buildCreatePool();
+    await writeAccessRegistryTokenBadge(svm, tokenAMint);
+    await writeLegacyTokenBadge(svm, tokenAMint);
+    const { instructions, pool } = await buildCreatePool();
 
-    const keys = poolCreationKeys(tx);
+    const keys = poolCreationKeys(instructions);
     expect(keys).toContainEqual(
-      deriveAccessRegistryTokenBadgeAddress(tokenAMint),
+      await deriveAccessRegistryTokenBadgeAddress(tokenAMint),
     );
-    expect(keys).not.toContainEqual(deriveTokenBadgeAddress(tokenAMint));
-    executeTransaction(svm, tx, signers);
-    expect(svm.getAccount(pool)).not.toBeNull();
+    expect(keys).not.toContainEqual(await deriveTokenBadgeAddress(tokenAMint));
+    await sendTransaction(svm, instructions, payer);
+    expect(svm.getAccount(pool).exists).toBe(true);
   });
 
   it("uses the legacy token badge when the access-registry badge address holds no badge", async () => {
-    writeLegacyTokenBadge(svm, tokenAMint);
-    svm.setAccount(deriveAccessRegistryTokenBadgeAddress(tokenAMint), {
-      lamports: Number(svm.minimumBalanceForRentExemption(BigInt(0))),
+    await writeLegacyTokenBadge(svm, tokenAMint);
+    const accessRegistryBadge =
+      await deriveAccessRegistryTokenBadgeAddress(tokenAMint);
+    svm.setAccount({
+      address: accessRegistryBadge,
+      lamports: lamports(svm.minimumBalanceForRentExemption(0n)),
       data: new Uint8Array(0),
-      owner: SystemProgram.programId,
+      programAddress: SYSTEM_PROGRAM_ADDRESS,
       executable: false,
+      space: 0n,
     });
-    const { tx, pool, signers } = await buildCreatePool();
+    const { instructions, pool } = await buildCreatePool();
 
-    const keys = poolCreationKeys(tx);
-    expect(keys).toContainEqual(deriveTokenBadgeAddress(tokenAMint));
-    expect(keys).not.toContainEqual(
-      deriveAccessRegistryTokenBadgeAddress(tokenAMint),
-    );
-    executeTransaction(svm, tx, signers);
-    expect(svm.getAccount(pool)).not.toBeNull();
+    const keys = poolCreationKeys(instructions);
+    expect(keys).toContainEqual(await deriveTokenBadgeAddress(tokenAMint));
+    expect(keys).not.toContainEqual(accessRegistryBadge);
+    await sendTransaction(svm, instructions, payer);
+    expect(svm.getAccount(pool).exists).toBe(true);
   });
 
   it("initializes a reward with an access-registry token badge", async () => {
-    const plainMintA = Keypair.generate();
-    const plainMintB = Keypair.generate();
-    createToken(svm, root, plainMintA, root.publicKey);
-    createToken(svm, root, plainMintB, root.publicKey);
+    const plainMintA = await createToken(svm, root);
+    const plainMintB = await createToken(svm, root);
     for (const mint of [plainMintA, plainMintB]) {
-      mintTo(svm, root, mint.publicKey, root, payer.publicKey, MINT_AMOUNT);
+      await mintTo(svm, root, mint, root, payer.address, MINT_AMOUNT);
     }
     const { pool } = await createPool(
       svm,
       ammInstance,
       payer,
       creator,
-      plainMintA.publicKey,
-      plainMintB.publicKey,
+      plainMintA,
+      plainMintB,
     );
 
-    const rewardMint = createPermanentDelegateMint(svm, root);
-    writeAccessRegistryTokenBadge(svm, rewardMint);
+    const rewardMint = await createPermanentDelegateMint(svm, root);
+    await writeAccessRegistryTokenBadge(svm, rewardMint);
 
-    const transaction = await ammInstance.initializeReward({
-      rewardDuration: new BN(24 * 60 * 60),
+    const { instructions } = await ammInstance.initializeReward({
+      rewardDuration: 24n * 60n * 60n,
       rewardIndex: 0,
       rewardMint,
       pool,
-      funder: payer.publicKey,
-      payer: payer.publicKey,
-      creator: creator.publicKey,
-      rewardMintProgram: TOKEN_2022_PROGRAM_ID,
+      funder: payer.address,
+      payer,
+      creator,
+      rewardMintProgram: TOKEN_2022_PROGRAM_ADDRESS,
     });
-    sendTransaction(svm, transaction, [payer, creator]);
+    await sendTransaction(svm, instructions, payer);
   });
 });

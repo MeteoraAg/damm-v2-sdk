@@ -1,7 +1,11 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-
+import {
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   AddLiquidityParams,
   BaseFeeMode,
@@ -16,40 +20,37 @@ import {
   PoolFeesParams,
   RemoveAllLiquidityParams,
   SwapParams,
+  U64_MAX,
 } from "../src";
 import {
-  DECIMALS,
-  LiteSVM,
-  U64_MAX,
   createAndFundWallet,
-  createSvmConnection,
-  executeTransaction,
+  createSvmRpc,
+  DECIMALS,
   getBalance,
   getPool,
-  getPosition,
   initializeSVM,
+  sendTransaction,
   setupTestContext,
 } from "./helpers";
-import { beforeEach, describe, expect, it } from "vitest";
 
 describe("Compounding liquidity", () => {
   let svm: LiteSVM;
-  let payer: Keypair;
-  let creator: Keypair;
-  let tokenX: PublicKey;
-  let tokenY: PublicKey;
+  let payer: KeyPairSigner;
+  let creator: KeyPairSigner;
+  let tokenX: Address;
+  let tokenY: Address;
   let ammInstance: CpAmm;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     svm = initializeSVM();
-    const root = createAndFundWallet(svm);
-    const prepareContext = setupTestContext(svm, root, false);
+    const root = await createAndFundWallet(svm);
+    const prepareContext = await setupTestContext(svm, root, false);
 
     creator = prepareContext.poolCreator;
     payer = prepareContext.payer;
     tokenX = prepareContext.tokenAMint;
     tokenY = prepareContext.tokenBMint;
-    ammInstance = new CpAmm(createSvmConnection(svm));
+    ammInstance = new CpAmm(createSvmRpc(svm));
   });
 
   it("Full flow: create pool, add liquidity, swap, remove all liquidity", async () => {
@@ -70,10 +71,10 @@ describe("Compounding liquidity", () => {
       dynamicFee: null,
     };
 
-    const positionNft = Keypair.generate();
+    const positionNft = await generateKeyPairSigner();
 
-    const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-    const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+    const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+    const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
     const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
       ammInstance.preparePoolCreationParams({
         tokenAAmount,
@@ -84,13 +85,13 @@ describe("Compounding liquidity", () => {
       });
 
     const params: InitializeCustomizeablePoolParams = {
-      payer: payer.publicKey,
-      creator: creator.publicKey,
-      positionNft: positionNft.publicKey,
+      payer,
+      creator: creator.address,
+      positionNft,
       tokenAMint: tokenX,
       tokenBMint: tokenY,
-      tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-      tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+      tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+      tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
       sqrtMinPrice: MIN_SQRT_PRICE,
       sqrtMaxPrice: MAX_SQRT_PRICE,
       liquidityDelta: initPoolLiquidityDelta,
@@ -100,23 +101,19 @@ describe("Compounding liquidity", () => {
       activationType: 1,
       collectFeeMode: CollectFeeMode.Compounding,
       activationPoint: null,
-      tokenAProgram: TOKEN_PROGRAM_ID,
-      tokenBProgram: TOKEN_PROGRAM_ID,
+      tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+      tokenBProgram: TOKEN_PROGRAM_ADDRESS,
     };
 
-    const {
-      tx: transaction,
-      pool,
-      position,
-    } = await ammInstance.createCustomPool(params);
+    const { instructions, pool, position } =
+      await ammInstance.createCustomPool(params);
 
-    executeTransaction(svm, transaction, [payer, positionNft]);
+    await sendTransaction(svm, instructions, payer);
 
     // add liquidity
-    const poolState = getPool(svm, ammInstance._program, pool);
-    const positionState = getPosition(svm, ammInstance._program, position);
+    const poolState = getPool(svm, pool);
     const { liquidityDelta } = await ammInstance.getDepositQuote({
-      inAmount: new BN(1000 * 10 ** DECIMALS),
+      inAmount: BigInt(1000 * 10 ** DECIMALS),
       isTokenA: true,
       sqrtPrice: poolState.sqrtPrice,
       minSqrtPrice: poolState.sqrtMinPrice,
@@ -128,15 +125,15 @@ describe("Compounding liquidity", () => {
     });
 
     const addLiquidityParams: AddLiquidityParams = {
-      owner: creator.publicKey,
+      owner: creator,
       position,
       pool,
-      positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+      positionNftAccount: await derivePositionNftAccount(positionNft.address),
       liquidityDelta,
-      maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-      maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-      tokenAAmountThreshold: new BN(U64_MAX),
-      tokenBAmountThreshold: new BN(U64_MAX),
+      maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+      maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+      tokenAAmountThreshold: U64_MAX,
+      tokenBAmountThreshold: U64_MAX,
       tokenAMint: poolState.tokenAMint,
       tokenBMint: poolState.tokenBMint,
       tokenAVault: poolState.tokenAVault,
@@ -145,17 +142,17 @@ describe("Compounding liquidity", () => {
       tokenBProgram: getTokenProgram(poolState.tokenBFlag),
     };
     const addLiquidityTx = await ammInstance.addLiquidity(addLiquidityParams);
-    executeTransaction(svm, addLiquidityTx, [creator]);
+    await sendTransaction(svm, addLiquidityTx.instructions, creator);
 
     // swap
-    const poolStateAfterAdd = getPool(svm, ammInstance._program, pool);
+    const poolStateAfterAdd = getPool(svm, pool);
     const swapParams: SwapParams = {
-      payer: payer.publicKey,
+      payer,
       pool,
       inputTokenMint: poolStateAfterAdd.tokenAMint,
       outputTokenMint: poolStateAfterAdd.tokenBMint,
-      amountIn: new BN(100 * 10 ** DECIMALS),
-      minimumAmountOut: new BN(0),
+      amountIn: BigInt(100 * 10 ** DECIMALS),
+      minimumAmountOut: 0n,
       tokenAMint: poolStateAfterAdd.tokenAMint,
       tokenBMint: poolStateAfterAdd.tokenBMint,
       tokenAVault: poolStateAfterAdd.tokenAVault,
@@ -165,16 +162,16 @@ describe("Compounding liquidity", () => {
       referralTokenAccount: null,
     };
     const swapTx = await ammInstance.swap(swapParams);
-    executeTransaction(svm, swapTx, [payer]);
+    await sendTransaction(svm, swapTx.instructions, payer);
 
     // remove all liquidity
     const removeAllLiquidityParams: RemoveAllLiquidityParams = {
-      owner: creator.publicKey,
+      owner: creator,
       position,
       pool,
-      positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
-      tokenAAmountThreshold: new BN(0),
-      tokenBAmountThreshold: new BN(0),
+      positionNftAccount: await derivePositionNftAccount(positionNft.address),
+      tokenAAmountThreshold: 0n,
+      tokenBAmountThreshold: 0n,
       tokenAMint: poolState.tokenAMint,
       tokenBMint: poolState.tokenBMint,
       tokenAVault: poolState.tokenAVault,
@@ -182,12 +179,12 @@ describe("Compounding liquidity", () => {
       tokenAProgram: getTokenProgram(poolState.tokenAFlag),
       tokenBProgram: getTokenProgram(poolState.tokenBFlag),
       vestings: [],
-      currentPoint: new BN(0),
+      currentPoint: 0n,
     };
     const removeAllLiquidityTx = await ammInstance.removeAllLiquidity(
       removeAllLiquidityParams,
     );
-    executeTransaction(svm, removeAllLiquidityTx, [creator]);
+    await sendTransaction(svm, removeAllLiquidityTx.instructions, creator);
   });
 
   it("creates a compounding pool with zero compounding fee bps", async () => {
@@ -208,9 +205,9 @@ describe("Compounding liquidity", () => {
       dynamicFee: null,
     };
 
-    const positionNft = Keypair.generate();
-    const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-    const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+    const positionNft = await generateKeyPairSigner();
+    const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+    const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
     const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
       ammInstance.preparePoolCreationParams({
         tokenAAmount,
@@ -220,10 +217,10 @@ describe("Compounding liquidity", () => {
         collectFeeMode: CollectFeeMode.Compounding,
       });
 
-    const { tx: transaction, pool } = await ammInstance.createCustomPool({
-      payer: payer.publicKey,
-      creator: creator.publicKey,
-      positionNft: positionNft.publicKey,
+    const { instructions, pool } = await ammInstance.createCustomPool({
+      payer,
+      creator: creator.address,
+      positionNft,
       tokenAMint: tokenX,
       tokenBMint: tokenY,
       tokenAAmount,
@@ -237,22 +234,22 @@ describe("Compounding liquidity", () => {
       activationType: 1,
       collectFeeMode: CollectFeeMode.Compounding,
       activationPoint: null,
-      tokenAProgram: TOKEN_PROGRAM_ID,
-      tokenBProgram: TOKEN_PROGRAM_ID,
+      tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+      tokenBProgram: TOKEN_PROGRAM_ADDRESS,
     });
 
-    executeTransaction(svm, transaction, [payer, positionNft]);
+    await sendTransaction(svm, instructions, payer);
 
-    const stateBefore = getPool(svm, ammInstance._program, pool);
+    const stateBefore = getPool(svm, pool);
     const vaultBefore = getBalance(svm, stateBefore.tokenBVault);
 
     const swapTx = await ammInstance.swap({
-      payer: payer.publicKey,
+      payer,
       pool,
       inputTokenMint: stateBefore.tokenAMint,
       outputTokenMint: stateBefore.tokenBMint,
-      amountIn: new BN(100 * 10 ** DECIMALS),
-      minimumAmountOut: new BN(0),
+      amountIn: BigInt(100 * 10 ** DECIMALS),
+      minimumAmountOut: 0n,
       tokenAMint: stateBefore.tokenAMint,
       tokenBMint: stateBefore.tokenBMint,
       tokenAVault: stateBefore.tokenAVault,
@@ -261,25 +258,24 @@ describe("Compounding liquidity", () => {
       tokenBProgram: getTokenProgram(stateBefore.tokenBFlag),
       referralTokenAccount: null,
     });
-    executeTransaction(svm, swapTx, [payer]);
+    await sendTransaction(svm, swapTx.instructions, payer);
 
-    const stateAfter = getPool(svm, ammInstance._program, pool);
+    const stateAfter = getPool(svm, pool);
     const vaultAfter = getBalance(svm, stateAfter.tokenBVault);
 
     expect(stateAfter.poolFees.compoundingFeeBps).toBe(0);
 
-    const feeCharged = stateAfter.metrics.totalLpBFee
-      .sub(stateBefore.metrics.totalLpBFee)
-      .add(
-        stateAfter.metrics.totalProtocolBFee.sub(
-          stateBefore.metrics.totalProtocolBFee,
-        ),
-      );
-    expect(feeCharged.gt(new BN(0))).toBe(true);
+    const feeCharged =
+      stateAfter.metrics.totalLpBFee -
+      stateBefore.metrics.totalLpBFee +
+      (stateAfter.metrics.totalProtocolBFee -
+        stateBefore.metrics.totalProtocolBFee);
+    expect(feeCharged).toBeGreaterThan(0n);
 
-    const heldOutsideReserve = vaultAfter
-      .sub(vaultBefore)
-      .sub(stateAfter.tokenBAmount.sub(stateBefore.tokenBAmount));
-    expect(heldOutsideReserve.toString()).toBe(feeCharged.toString());
+    const heldOutsideReserve =
+      vaultAfter -
+      vaultBefore -
+      (stateAfter.tokenBAmount - stateBefore.tokenBAmount);
+    expect(heldOutsideReserve).toBe(feeCharged);
   });
 });

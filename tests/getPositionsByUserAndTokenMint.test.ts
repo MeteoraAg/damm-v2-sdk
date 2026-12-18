@@ -1,6 +1,13 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import {
+  assertAccountExists,
+  generateKeyPairSigner,
+  getAddressDecoder,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   ActivationType,
   BaseFeeMode,
@@ -12,42 +19,39 @@ import {
   InitializeCustomizeablePoolParams,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
-  PoolFeesParams,
   POOL_TOKEN_A_MINT_OFFSET,
   POOL_TOKEN_B_MINT_OFFSET,
+  PoolFeesParams,
 } from "../src";
 import {
   createAndFundWallet,
-  createSvmConnection,
+  createSvmRpc,
   createToken,
   DECIMALS,
-  executeTransaction,
   initializeSVM,
-  LiteSVM,
   mintTo,
+  sendTransaction,
   setupTestContext,
 } from "./helpers";
-import { beforeEach, describe, expect, it } from "vitest";
 
 describe("getPositionsByUserAndTokenMint", () => {
   let svm: LiteSVM;
-  let root: Keypair;
-  let payer: Keypair;
-  let user: Keypair;
-  let creator: Keypair;
-  let tokenX: PublicKey;
-  let tokenY: PublicKey;
-  let tokenZ: PublicKey;
+  let payer: KeyPairSigner;
+  let user: KeyPairSigner;
+  let creator: KeyPairSigner;
+  let tokenX: Address;
+  let tokenY: Address;
+  let tokenZ: Address;
   let ammInstance: CpAmm;
-  let poolXY: PublicKey;
-  let poolZY: PublicKey;
-  let positionXY: PublicKey;
-  let positionZY: PublicKey;
+  let poolXY: Address;
+  let poolZY: Address;
+  let positionXY: Address;
+  let positionZY: Address;
 
   const createPoolAndUserPosition = async (
-    tokenAMint: PublicKey,
-    tokenBMint: PublicKey,
-  ): Promise<{ pool: PublicKey; position: PublicKey; nftMint: PublicKey }> => {
+    tokenAMint: Address,
+    tokenBMint: Address,
+  ): Promise<{ pool: Address; position: Address }> => {
     const baseFee = getBaseFeeParams({
       baseFeeMode: BaseFeeMode.FeeTimeSchedulerExponential,
       feeTimeSchedulerParam: {
@@ -65,8 +69,8 @@ describe("getPositionsByUserAndTokenMint", () => {
       dynamicFee: null,
     };
 
-    const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-    const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+    const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+    const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
     const { liquidityDelta, initSqrtPrice } =
       ammInstance.preparePoolCreationParams({
         tokenAAmount,
@@ -76,11 +80,11 @@ describe("getPositionsByUserAndTokenMint", () => {
         collectFeeMode: CollectFeeMode.BothToken,
       });
 
-    const poolPositionNft = Keypair.generate();
+    const poolPositionNft = await generateKeyPairSigner();
     const params: InitializeCustomizeablePoolParams = {
-      payer: payer.publicKey,
-      creator: creator.publicKey,
-      positionNft: poolPositionNft.publicKey,
+      payer,
+      creator: creator.address,
+      positionNft: poolPositionNft,
       tokenAMint,
       tokenBMint,
       tokenAAmount,
@@ -94,36 +98,35 @@ describe("getPositionsByUserAndTokenMint", () => {
       activationType: ActivationType.Timestamp,
       collectFeeMode: CollectFeeMode.BothToken,
       activationPoint: null,
-      tokenAProgram: TOKEN_PROGRAM_ID,
-      tokenBProgram: TOKEN_PROGRAM_ID,
+      tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+      tokenBProgram: TOKEN_PROGRAM_ADDRESS,
     };
 
-    const { tx, pool } = await ammInstance.createCustomPool(params);
-    executeTransaction(svm, tx, [payer, poolPositionNft]);
+    const { instructions, pool } = await ammInstance.createCustomPool(params);
+    await sendTransaction(svm, instructions, payer);
 
-    const userPositionNft = Keypair.generate();
+    const userPositionNft = await generateKeyPairSigner();
     const createPositionParams: CreatePositionParams = {
-      owner: user.publicKey,
-      payer: user.publicKey,
+      owner: user.address,
+      payer: user,
       pool,
-      positionNft: userPositionNft.publicKey,
+      positionNft: userPositionNft,
     };
     const createPositionTx =
       await ammInstance.createPosition(createPositionParams);
-    executeTransaction(svm, createPositionTx, [user, userPositionNft]);
+    await sendTransaction(svm, createPositionTx.instructions, user);
 
     return {
       pool,
-      position: derivePositionAddress(userPositionNft.publicKey),
-      nftMint: userPositionNft.publicKey,
+      position: await derivePositionAddress(userPositionNft.address),
     };
   };
 
   beforeEach(async () => {
     svm = initializeSVM();
-    root = createAndFundWallet(svm);
+    const root = await createAndFundWallet(svm);
 
-    const prepareContext = setupTestContext(svm, root, false);
+    const prepareContext = await setupTestContext(svm, root, false);
     payer = prepareContext.payer;
     creator = prepareContext.poolCreator;
     user = prepareContext.user;
@@ -131,19 +134,17 @@ describe("getPositionsByUserAndTokenMint", () => {
     tokenY = prepareContext.tokenBMint;
 
     // a third mint so the user has positions in a pool that does NOT contain tokenX
-    const tokenZKeypair = Keypair.generate();
-    createToken(svm, root, tokenZKeypair, root.publicKey);
-    tokenZ = tokenZKeypair.publicKey;
-    mintTo(
+    tokenZ = await createToken(svm, root);
+    await mintTo(
       svm,
       root,
       tokenZ,
       root,
-      payer.publicKey,
+      payer.address,
       BigInt(100_000_000 * 10 ** DECIMALS),
     );
 
-    ammInstance = new CpAmm(createSvmConnection(svm));
+    ammInstance = new CpAmm(createSvmRpc(svm));
 
     const xy = await createPoolAndUserPosition(tokenX, tokenY);
     const zy = await createPoolAndUserPosition(tokenZ, tokenY);
@@ -159,59 +160,61 @@ describe("getPositionsByUserAndTokenMint", () => {
       [poolZY, tokenZ, tokenY],
     ] as const) {
       const account = svm.getAccount(pool);
-      expect(account).not.toBeNull();
+      expect(account.exists).toBe(true);
+      assertAccountExists(account);
 
-      const data = Buffer.from(account.data);
-      const tokenAMintOnChain = new PublicKey(
-        data.subarray(POOL_TOKEN_A_MINT_OFFSET, POOL_TOKEN_A_MINT_OFFSET + 32),
+      const tokenAMintOnChain = getAddressDecoder().decode(
+        account.data.subarray(
+          POOL_TOKEN_A_MINT_OFFSET,
+          POOL_TOKEN_A_MINT_OFFSET + 32,
+        ),
       );
-      const tokenBMintOnChain = new PublicKey(
-        data.subarray(POOL_TOKEN_B_MINT_OFFSET, POOL_TOKEN_B_MINT_OFFSET + 32),
+      const tokenBMintOnChain = getAddressDecoder().decode(
+        account.data.subarray(
+          POOL_TOKEN_B_MINT_OFFSET,
+          POOL_TOKEN_B_MINT_OFFSET + 32,
+        ),
       );
 
-      expect(tokenAMintOnChain.toBase58()).toBe(tokenAMint.toBase58());
-      expect(tokenBMintOnChain.toBase58()).toBe(tokenBMint.toBase58());
+      expect(tokenAMintOnChain).toBe(tokenAMint);
+      expect(tokenBMintOnChain).toBe(tokenBMint);
     }
   });
 
   it("returns only the user's positions in pools containing the mint", async () => {
     // tokenX is only in pool XY
     const byTokenX = await ammInstance.getPositionsByUserAndTokenMint(
-      user.publicKey,
+      user.address,
       tokenX,
     );
-    expect(byTokenX.map((p) => p.position.toBase58())).toEqual([
-      positionXY.toBase58(),
-    ]);
-    expect(byTokenX[0].pool.toBase58()).toBe(poolXY.toBase58());
-    expect(byTokenX[0].poolState.tokenAMint.toBase58()).toBe(tokenX.toBase58());
-    expect(byTokenX[0].positionState.pool.toBase58()).toBe(poolXY.toBase58());
+    expect(byTokenX.map((p) => p.position)).toEqual([positionXY]);
+    expect(byTokenX[0].pool).toBe(poolXY);
+    expect(byTokenX[0].poolState.tokenAMint).toBe(tokenX);
+    expect(byTokenX[0].positionState.pool).toBe(poolXY);
 
     // tokenZ is only in pool ZY
     const byTokenZ = await ammInstance.getPositionsByUserAndTokenMint(
-      user.publicKey,
+      user.address,
       tokenZ,
     );
-    expect(byTokenZ.map((p) => p.position.toBase58())).toEqual([
-      positionZY.toBase58(),
-    ]);
+    expect(byTokenZ.map((p) => p.position)).toEqual([positionZY]);
 
     // tokenY is on the B side of both pools
     const byTokenY = await ammInstance.getPositionsByUserAndTokenMint(
-      user.publicKey,
+      user.address,
       tokenY,
     );
-    expect(byTokenY.map((p) => p.position.toBase58()).sort()).toEqual(
-      [positionXY.toBase58(), positionZY.toBase58()].sort(),
+    expect(byTokenY.map((p) => p.position).sort()).toEqual(
+      [positionXY, positionZY].sort(),
     );
     for (const position of byTokenY) {
-      expect(position.poolState.tokenBMint.toBase58()).toBe(tokenY.toBase58());
+      expect(position.poolState.tokenBMint).toBe(tokenY);
     }
 
     // an unrelated mint matches nothing
     const byRandomMint = await ammInstance.getPositionsByUserAndTokenMint(
-      user.publicKey,
-      Keypair.generate().publicKey,
+      user.address,
+      (await generateKeyPairSigner()).address,
     );
     expect(byRandomMint).toEqual([]);
   });

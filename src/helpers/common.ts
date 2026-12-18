@@ -1,9 +1,9 @@
-import { Connection, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
+import { getU64Codec, type ReadonlyUint8Array } from "@solana/kit";
 import {
   ActivationType,
   BaseFee,
   BaseFeeMode,
+  CpAmmRpc,
   DynamicFee,
   PoolStatus,
 } from "../types";
@@ -27,23 +27,37 @@ import {
   encodeFeeTimeSchedulerParams,
 } from "./feeCodec";
 
+const feeSchedulerSecondFactorCodec = getU64Codec();
+
+function toNumber(value: bigint): number {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number)) {
+    throw new Error("Number can only safely store up to 53 bits");
+  }
+  return number;
+}
+
 /**
  * Gets the current point
- * @param connection - The connection to the Solana cluster
+ * @param rpc - The RPC
  * @param activationType - The activation type
  * @returns The current point
  */
 export async function getCurrentPoint(
-  connection: Connection,
+  rpc: CpAmmRpc,
   activationType: ActivationType,
-): Promise<BN> {
-  const currentSlot = await connection.getSlot();
+): Promise<bigint> {
+  const currentSlot = await rpc.getSlot().send();
 
   if (activationType === ActivationType.Slot) {
-    return new BN(currentSlot);
+    return currentSlot;
   } else {
-    const currentTime = await connection.getBlockTime(currentSlot);
-    return new BN(currentTime);
+    // The RPC answers null when it has no block time for the slot, which the Kit return type leaves out.
+    const currentTime = await rpc.getBlockTime(currentSlot).send();
+    if (currentTime === null) {
+      throw new Error(`Block time is unavailable for slot ${currentSlot}`);
+    }
+    return currentTime;
   }
 }
 
@@ -54,12 +68,12 @@ export async function getCurrentPoint(
  * @returns True if the swap is enabled, false otherwise
  */
 export function isSwapEnabled(
-  pool: { poolStatus: PoolStatus; activationPoint: BN },
-  currentPoint: BN,
+  pool: { poolStatus: PoolStatus; activationPoint: bigint },
+  currentPoint: bigint,
 ): boolean {
   return (
     pool.poolStatus === PoolStatus.Enable &&
-    currentPoint.gte(pool.activationPoint)
+    currentPoint >= pool.activationPoint
   );
 }
 
@@ -68,8 +82,10 @@ export function isSwapEnabled(
  * @param value - The value to convert
  * @returns The fee scheduler second factor
  */
-export function convertToFeeSchedulerSecondFactor(value: BN): number[] {
-  return Array.from(value.toArrayLike(Buffer, "le", 8));
+export function convertToFeeSchedulerSecondFactor(
+  value: bigint,
+): ReadonlyUint8Array {
+  return feeSchedulerSecondFactorCodec.encode(value);
 }
 
 /**
@@ -77,8 +93,10 @@ export function convertToFeeSchedulerSecondFactor(value: BN): number[] {
  * @param secondFactor - The fee scheduler second factor
  * @returns The fee scheduler second factor
  */
-export function parseFeeSchedulerSecondFactor(secondFactor: number[]): BN {
-  return new BN(Buffer.from(secondFactor), "le");
+export function parseFeeSchedulerSecondFactor(
+  secondFactor: ReadonlyUint8Array,
+): bigint {
+  return feeSchedulerSecondFactorCodec.decode(secondFactor);
 }
 
 /**
@@ -88,8 +106,8 @@ export function parseFeeSchedulerSecondFactor(secondFactor: number[]): BN {
  * @param bps - The value in basis points [1-10_000]
  * @returns The equivalent fee numerator
  */
-export function bpsToFeeNumerator(bps: number): BN {
-  return new BN(bps * FEE_DENOMINATOR).divn(BASIS_POINT_MAX);
+export function bpsToFeeNumerator(bps: number): bigint {
+  return BigInt(Math.trunc(bps * FEE_DENOMINATOR)) / BigInt(BASIS_POINT_MAX);
 }
 
 /**
@@ -98,11 +116,10 @@ export function bpsToFeeNumerator(bps: number): BN {
  * @param feeNumerator - The fee numerator to convert
  * @returns The equivalent value in basis points [1-10_000]
  */
-export function feeNumeratorToBps(feeNumerator: BN): number {
-  return feeNumerator
-    .muln(BASIS_POINT_MAX)
-    .div(new BN(FEE_DENOMINATOR))
-    .toNumber();
+export function feeNumeratorToBps(feeNumerator: bigint): number {
+  return toNumber(
+    (feeNumerator * BigInt(BASIS_POINT_MAX)) / BigInt(FEE_DENOMINATOR),
+  );
 }
 
 /**
@@ -114,7 +131,7 @@ export function feeNumeratorToBps(feeNumerator: BN): number {
 export function convertToLamports(
   amount: number | string,
   tokenDecimal: number,
-): BN {
+): bigint {
   const valueInLamports = new Decimal(amount).mul(
     Decimal.pow(10, tokenDecimal),
   );
@@ -122,12 +139,12 @@ export function convertToLamports(
 }
 
 /**
- * Converts the value to a BN
+ * Converts the value to a bigint
  * @param value - The value to convert
- * @returns The value in BN
+ * @returns The value in bigint
  */
-export function fromDecimalToBN(value: Decimal): BN {
-  return new BN(value.floor().toFixed());
+export function fromDecimalToBN(value: Decimal): bigint {
+  return BigInt(value.floor().toFixed());
 }
 
 /**
@@ -155,14 +172,12 @@ export function getFeeTimeSchedulerParams(
     const data = encodeFeeTimeSchedulerParams(
       bpsToFeeNumerator(startingBaseFeeBps),
       0,
-      new BN(0),
-      new BN(0),
+      0n,
+      0n,
       BaseFeeMode.FeeTimeSchedulerLinear,
     );
 
-    return {
-      data: Array.from(data),
-    };
+    return { data };
   }
 
   if (numberOfPeriod <= 0) {
@@ -193,17 +208,16 @@ export function getFeeTimeSchedulerParams(
 
   const minBaseFeeNumerator = bpsToFeeNumerator(endingBaseFeeBps);
 
-  const periodFrequency = new BN(totalDuration / numberOfPeriod);
+  const periodFrequency = BigInt(Math.trunc(totalDuration / numberOfPeriod));
 
-  let reductionFactor: BN;
+  let reductionFactor: bigint;
   if (baseFeeMode == BaseFeeMode.FeeTimeSchedulerLinear) {
-    const totalReduction = maxBaseFeeNumerator.sub(minBaseFeeNumerator);
-    reductionFactor = totalReduction.divn(numberOfPeriod);
+    const totalReduction = maxBaseFeeNumerator - minBaseFeeNumerator;
+    reductionFactor = totalReduction / BigInt(numberOfPeriod);
   } else {
-    const ratio =
-      minBaseFeeNumerator.toNumber() / maxBaseFeeNumerator.toNumber();
+    const ratio = toNumber(minBaseFeeNumerator) / toNumber(maxBaseFeeNumerator);
     const decayBase = Math.pow(ratio, 1 / numberOfPeriod);
-    reductionFactor = new BN(BASIS_POINT_MAX * (1 - decayBase));
+    reductionFactor = BigInt(Math.trunc(BASIS_POINT_MAX * (1 - decayBase)));
   }
 
   const data = encodeFeeTimeSchedulerParams(
@@ -214,9 +228,7 @@ export function getFeeTimeSchedulerParams(
     baseFeeMode,
   );
 
-  return {
-    data: Array.from(data),
-  };
+  return { data };
 }
 
 /**
@@ -302,16 +314,15 @@ export function getFeeMarketCapSchedulerParams(
   const maxBaseFeeNumerator = bpsToFeeNumerator(startingBaseFeeBps);
   const minBaseFeeNumerator = bpsToFeeNumerator(endingBaseFeeBps);
 
-  let reductionFactor: BN;
+  let reductionFactor: bigint;
 
   if (baseFeeMode == BaseFeeMode.FeeMarketCapSchedulerLinear) {
-    const totalReduction = maxBaseFeeNumerator.sub(minBaseFeeNumerator);
-    reductionFactor = totalReduction.divn(numberOfPeriod);
+    const totalReduction = maxBaseFeeNumerator - minBaseFeeNumerator;
+    reductionFactor = totalReduction / BigInt(numberOfPeriod);
   } else {
-    const ratio =
-      minBaseFeeNumerator.toNumber() / maxBaseFeeNumerator.toNumber();
+    const ratio = toNumber(minBaseFeeNumerator) / toNumber(maxBaseFeeNumerator);
     const decayBase = Math.pow(ratio, 1 / numberOfPeriod);
-    reductionFactor = new BN(BASIS_POINT_MAX * (1 - decayBase));
+    reductionFactor = BigInt(Math.trunc(BASIS_POINT_MAX * (1 - decayBase)));
   }
 
   const data = encodeFeeMarketCapSchedulerParams(
@@ -323,9 +334,7 @@ export function getFeeMarketCapSchedulerParams(
     baseFeeMode,
   );
 
-  return {
-    data: Array.from(data),
-  };
+  return { data };
 }
 
 /**
@@ -423,30 +432,25 @@ export function getDynamicFeeParams(
 
   const priceRatio = maxPriceChangeBps / BASIS_POINT_MAX + 1;
   // Q64
-  const sqrtPriceRatioQ64 = new BN(
+  const sqrtPriceRatioQ64 = BigInt(
     Decimal.sqrt(priceRatio.toString())
       .mul(Decimal.pow(2, 64))
       .floor()
       .toFixed(),
   );
-  const deltaBinId = sqrtPriceRatioQ64
-    .sub(ONE_Q64)
-    .div(BIN_STEP_BPS_U128_DEFAULT)
-    .muln(2);
+  const deltaBinId =
+    ((sqrtPriceRatioQ64 - ONE_Q64) / BIN_STEP_BPS_U128_DEFAULT) * 2n;
 
-  const maxVolatilityAccumulator = new BN(deltaBinId.muln(BASIS_POINT_MAX));
+  const maxVolatilityAccumulator = deltaBinId * BigInt(BASIS_POINT_MAX);
 
-  const squareVfaBin = maxVolatilityAccumulator
-    .mul(new BN(BIN_STEP_BPS_DEFAULT))
-    .pow(new BN(2));
+  const squareVfaBin =
+    (maxVolatilityAccumulator * BigInt(BIN_STEP_BPS_DEFAULT)) ** 2n;
 
-  const baseFeeNumerator = new BN(bpsToFeeNumerator(baseFeeBps));
-  const maxDynamicFeeNumerator = baseFeeNumerator.muln(20).divn(100); // default max dynamic fee = 20% of base fee.
-  const vFee = maxDynamicFeeNumerator
-    .mul(new BN(100_000_000_000))
-    .sub(new BN(99_999_999_999));
+  const baseFeeNumerator = bpsToFeeNumerator(baseFeeBps);
+  const maxDynamicFeeNumerator = (baseFeeNumerator * 20n) / 100n; // default max dynamic fee = 20% of base fee.
+  const vFee = maxDynamicFeeNumerator * 100_000_000_000n - 99_999_999_999n;
 
-  const variableFeeControl = vFee.div(squareVfaBin);
+  const variableFeeControl = vFee / squareVfaBin;
 
   return {
     binStep: BIN_STEP_BPS_DEFAULT,
@@ -454,7 +458,7 @@ export function getDynamicFeeParams(
     filterPeriod: DYNAMIC_FEE_FILTER_PERIOD_DEFAULT,
     decayPeriod: DYNAMIC_FEE_DECAY_PERIOD_DEFAULT,
     reductionFactor: DYNAMIC_FEE_REDUCTION_FACTOR_DEFAULT,
-    maxVolatilityAccumulator: maxVolatilityAccumulator.toNumber(),
-    variableFeeControl: variableFeeControl.toNumber(),
+    maxVolatilityAccumulator: toNumber(maxVolatilityAccumulator),
+    variableFeeControl: toNumber(variableFeeControl),
   };
 }

@@ -1,11 +1,14 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
 import {
-  ExtensionType,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
-
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import {
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, it } from "vitest";
 import {
   AddLiquidityParams,
   BaseFeeMode,
@@ -19,20 +22,20 @@ import {
   MIN_SQRT_PRICE,
   PoolFeesParams,
   RemoveLiquidityParams,
+  U64_MAX,
 } from "../src";
 import {
-  DECIMALS,
-  LiteSVM,
-  U64_MAX,
   createAndFundWallet,
-  createSvmConnection,
-  executeTransaction,
+  createSvmRpc,
+  DECIMALS,
+  FEE_BASIS_POINT,
   getPool,
-  getPosition,
   initializeSVM,
+  MAX_FEE,
+  sendTransaction,
   setupTestContext,
+  type Token2022MintExtension,
 } from "./helpers";
-import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
   {
@@ -52,22 +55,22 @@ describe("Remove liquidity", () => {
     "Remove liquidity with SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let creator: Keypair;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let creator: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
 
-      beforeEach(() => {
+      beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const prepareContext = setupTestContext(svm, root, false);
+        const root = await createAndFundWallet(svm);
+        const prepareContext = await setupTestContext(svm, root, false);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        ammInstance = new CpAmm(createSvmConnection(svm));
+        ammInstance = new CpAmm(createSvmRpc(svm));
       });
 
       it("Remove liqudity", async () => {
@@ -88,10 +91,10 @@ describe("Remove liquidity", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -102,13 +105,13 @@ describe("Remove liquidity", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: creator.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: creator.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -118,23 +121,19 @@ describe("Remove liquidity", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
         // add liquidity
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
+        const poolState = getPool(svm, pool);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -146,15 +145,17 @@ describe("Remove liquidity", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: creator.publicKey,
+          owner: creator,
           pool,
           position,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -164,23 +165,23 @@ describe("Remove liquidity", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [creator]);
+        await sendTransaction(svm, addLiquidityTx.instructions, creator);
 
         // remove liquidity
         let removeLiquidityParams: RemoveLiquidityParams = {
           ...addLiquidityParams,
           vestings: [],
-          currentPoint: new BN(0),
+          currentPoint: 0n,
         };
         // remove all liquidity
-        removeLiquidityParams.tokenAAmountThreshold = new BN(0);
-        removeLiquidityParams.tokenBAmountThreshold = new BN(0);
+        removeLiquidityParams.tokenAAmountThreshold = 0n;
+        removeLiquidityParams.tokenBAmountThreshold = 0n;
 
         const removeLiquidityTx = await ammInstance.removeLiquidity(
           removeLiquidityParams,
         );
 
-        executeTransaction(svm, removeLiquidityTx, [creator]);
+        await sendTransaction(svm, removeLiquidityTx.instructions, creator);
       });
     },
   );
@@ -189,24 +190,35 @@ describe("Remove liquidity", () => {
     "Remove liquidity with Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let creator: Keypair;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let creator: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
 
-      beforeEach(() => {
+      beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = setupTestContext(svm, root, true, extensions);
+        const root = await createAndFundWallet(svm);
+        const extensions: Token2022MintExtension[] = [
+          {
+            type: "TransferFeeConfig",
+            transferFeeBasisPoints: FEE_BASIS_POINT,
+            maximumFee: MAX_FEE,
+          },
+        ];
+        const prepareContext = await setupTestContext(
+          svm,
+          root,
+          true,
+          extensions,
+        );
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        ammInstance = new CpAmm(createSvmConnection(svm));
+        ammInstance = new CpAmm(createSvmRpc(svm));
       });
 
       it("Remove liquidity", async () => {
@@ -227,10 +239,10 @@ describe("Remove liquidity", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -241,13 +253,13 @@ describe("Remove liquidity", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: creator.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: creator.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -257,23 +269,19 @@ describe("Remove liquidity", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_2022_PROGRAM_ID,
-          tokenBProgram: TOKEN_2022_PROGRAM_ID,
+          tokenAProgram: TOKEN_2022_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_2022_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
         // add liquidity
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
+        const poolState = getPool(svm, pool);
         const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -285,15 +293,17 @@ describe("Remove liquidity", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: creator.publicKey,
+          owner: creator,
           position,
           pool,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -303,22 +313,22 @@ describe("Remove liquidity", () => {
         };
         const addLiquidityTx =
           await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [creator]);
+        await sendTransaction(svm, addLiquidityTx.instructions, creator);
 
         // remove liquidiy
         let removeLiquidityParams: RemoveLiquidityParams = {
           ...addLiquidityParams,
           vestings: [],
-          currentPoint: new BN(0),
+          currentPoint: 0n,
         };
         // remove all liquidity
-        removeLiquidityParams.tokenAAmountThreshold = new BN(0);
-        removeLiquidityParams.tokenBAmountThreshold = new BN(0);
+        removeLiquidityParams.tokenAAmountThreshold = 0n;
+        removeLiquidityParams.tokenBAmountThreshold = 0n;
         const removeLiquidityTx = await ammInstance.removeLiquidity(
           removeLiquidityParams,
         );
 
-        executeTransaction(svm, removeLiquidityTx, [creator]);
+        await sendTransaction(svm, removeLiquidityTx.instructions, creator);
       });
     },
   );

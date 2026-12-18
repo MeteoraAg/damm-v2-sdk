@@ -2,6 +2,11 @@
 
 ## Table of Contents
 
+- [Client](#client)
+  - [CpAmm](#cpamm)
+  - [Sending a Transaction](#sending-a-transaction)
+  - [Generated Client](#generated-client)
+
 - [Core Functions](#core-functions)
   - [createPool](#createpool)
   - [createCustomPool](#createcustompool)
@@ -80,7 +85,6 @@
   - [getScaledUiAmountMultiplier](#getscaleduiamountmultiplier)
   - [TokenScale](#tokenscale)
   - [getUnClaimLpFee](#getunclaimlpfee)
-  - [getBaseFeeNumerator](#getbasefeenumerator)
   - [getDynamicFeeNumerator](#getdynamicfeenumerator)
   - [bpsToFeeNumerator](#bpstofeenumerator)
   - [feeNumeratorToBps](#feenumeratortobps)
@@ -95,6 +99,250 @@
   - [decodePodAlignedFeeTimeScheduler](#decodepodalignedfeetimescheduler)
   - [decodePodAlignedFeeMarketCapScheduler](#decodepodalignedfeemarketcapscheduler)
   - [decodePodAlignedFeeRateLimiter](#decodepodalignedfeeratelimiter)
+
+---
+
+## Client
+
+### CpAmm
+
+Entry point. Holds the RPC and has a method for each function of Core Functions and State Functions.
+
+**Function**
+
+```typescript
+new CpAmm(rpc);
+```
+
+**Parameters**
+
+```typescript
+rpc: CpAmmRpc; // A Kit RPC with getAccountInfo, getBlockTime, getMultipleAccounts, getProgramAccounts, getSlot and getTokenAccountsByOwner, such as createSolanaRpc(url)
+```
+
+**Returns**
+
+```typescript
+class CpAmm {
+  readonly rpc: CpAmmRpc;
+}
+```
+
+**Example**
+
+```typescript
+import { createSolanaRpc } from "@solana/kit";
+import { CpAmm } from "@meteora-ag/cp-amm-sdk";
+
+const rpc = createSolanaRpc("https://api.mainnet-beta.solana.com");
+const cpAmm = new CpAmm(rpc);
+```
+
+**Notes**
+
+- Builders return `{ instructions, ... }`. `instructions` are the Kit
+  instructions of one transaction, in order, without a fee payer or a
+  lifetime; see [Sending a Transaction](#sending-a-transaction).
+- A builder parameter is a `TransactionSigner` when its account signs and an
+  `Address` otherwise. The signers are attached to the instructions, so
+  `signTransactionMessageWithSigners` signs with each of them. For a key that
+  signs somewhere else, pass `createNoopSigner(address)`.
+- The builders create a missing associated token account, funded by the
+  `payer` or `feePayer` a builder takes, and by its signer otherwise. For
+  native SOL they also wrap the amount being deposited from the signer's
+  lamports and, except in pool creation and reward funding, close the
+  signer's wrapped-SOL account at the end, so that signer signs.
+- Builders and State Functions read at the default commitment of `rpc`, which
+  is `confirmed` for `createSolanaRpc`.
+- Operator and admin instructions are not wrapped. Build them with the
+  instruction builders of the [Generated Client](#generated-client).
+
+---
+
+### Sending a Transaction
+
+The SDK builds instructions and leaves the transaction to the caller. This
+helper puts them in a transaction message, signs with the fee payer and with
+every signer the instructions carry, and sends it. The examples in this
+document use it as `send`, for instance `await send(instructions, payer)` with
+the `instructions` of `cpAmm.createPosition`.
+
+```typescript
+import {
+  appendTransactionMessageInstructions,
+  assertIsTransactionWithBlockhashLifetime,
+  createSolanaRpcSubscriptions,
+  createTransactionMessage,
+  pipe,
+  sendAndConfirmTransactionFactory,
+  setTransactionMessageFeePayerSigner,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransactionMessageWithSigners,
+  type Instruction,
+  type TransactionSigner,
+} from "@solana/kit";
+
+const rpcSubscriptions = createSolanaRpcSubscriptions(
+  "wss://api.mainnet-beta.solana.com",
+);
+const sendAndConfirm = sendAndConfirmTransactionFactory({
+  rpc,
+  rpcSubscriptions,
+});
+
+async function send(instructions: Instruction[], feePayer: TransactionSigner) {
+  const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayerSigner(feePayer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+    (m) => appendTransactionMessageInstructions(instructions, m),
+  );
+  const transaction = await signTransactionMessageWithSigners(message);
+  assertIsTransactionWithBlockhashLifetime(transaction);
+  await sendAndConfirm(transaction, { commitment: "confirmed" });
+}
+```
+
+The transaction version is the caller's choice: the builders return the same
+instructions for every version, and the helper above sends them as version 0.
+A version 1 transaction has no default limits. Its compute unit limit and its
+loaded accounts data size limit are zero until the message sets them, and it
+fails with `MaxLoadedAccountsDataSizeExceeded` when they are left out. This
+variant of the helper takes both from a simulation. It uses the imports and
+`sendAndConfirm` of the helper above.
+
+```typescript
+import {
+  estimateResourceLimitsFactory,
+  setTransactionMessageComputeUnitLimit,
+  setTransactionMessageLoadedAccountsDataSizeLimit,
+} from "@solana/kit";
+
+const estimateResourceLimits = estimateResourceLimitsFactory({ rpc });
+
+async function send(instructions: Instruction[], feePayer: TransactionSigner) {
+  const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
+  const message = pipe(
+    createTransactionMessage({ version: 1 }),
+    (m) => setTransactionMessageFeePayerSigner(feePayer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+    (m) => appendTransactionMessageInstructions(instructions, m),
+  );
+  const { computeUnitLimit, loadedAccountsDataSizeLimit } =
+    await estimateResourceLimits(message);
+  const transaction = await signTransactionMessageWithSigners(
+    pipe(
+      message,
+      (m) =>
+        setTransactionMessageComputeUnitLimit(
+          Math.min(Math.ceil(computeUnitLimit * 1.2), 1_400_000),
+          m,
+        ),
+      (m) =>
+        setTransactionMessageLoadedAccountsDataSizeLimit(
+          Math.ceil(loadedAccountsDataSizeLimit / 32_768) * 32_768,
+          m,
+        ),
+    ),
+  );
+  assertIsTransactionWithBlockhashLifetime(transaction);
+  await sendAndConfirm(transaction, { commitment: "confirmed" });
+}
+```
+
+**Notes**
+
+- Any signer can be the fee payer. It need not be a signer of the
+  instructions.
+- The builders add no compute budget instructions.
+- The version 1 helper sets the compute unit limit 20% over what the
+  simulation used, up to the maximum of 1,400,000, because an instruction such
+  as a swap can cost more by the time it lands. It rounds the loaded accounts
+  data size up to the next 32 KiB, which leaves room for an account that is
+  created or grows after the simulation.
+- On version 1 the limits and the priority fee are fields of the message, and
+  compute budget instructions do nothing. The priority fee is a total in
+  lamports, set with `setTransactionMessagePriorityFeeLamports`. On version 0
+  it is a price per compute unit, set with
+  `setTransactionMessageComputeUnitPrice`.
+- A version 1 transaction holds up to 4,096 bytes and 64 accounts, and cannot
+  use address lookup tables.
+- A wallet that does not support version 1 rejects the signing request.
+  `getTransaction` returns a version 1 transaction only when
+  `maxSupportedTransactionVersion` is `1`.
+
+---
+
+### Generated Client
+
+The SDK exports a client generated from the IDL with
+[Codama](https://github.com/codama-idl/codama). It covers every instruction,
+account and event of the program, including what `CpAmm` does not wrap.
+
+| Export                                                                          | For each                      | Example                                                        |
+| ------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------- |
+| `get<Name>Instruction(input, config?)`                                          | Instruction                   | `getUpdateRewardDurationInstruction`                           |
+| `get<Name>InstructionAsync(input, config?)`                                     | Instruction with PDA accounts | `getCreatePositionInstructionAsync`                            |
+| `parse<Name>Instruction(instruction)`                                           | Instruction                   | `parseSwapInstruction`                                         |
+| `fetch<Name>`, `fetchMaybe<Name>`, `fetchAll<Name>`, `fetchAllMaybe<Name>`      | Account                       | `fetchAllPool(rpc, addresses)`                                 |
+| `decode<Name>`, `get<Name>Decoder()`, `get<Name>Size()`, `<NAME>_DISCRIMINATOR` | Account                       | `decodePool(encodedAccount)`                                   |
+| `get<Name>EventDecoder()`, `<NAME>_EVENT_DISCRIMINATOR`                         | Event                         | `getEvtSwap2EventDecoder()`                                    |
+| `CP_AMM_ERROR__<NAME>`, `getCpAmmErrorMessage(code)`, `isCpAmmError(...)`       | Error                         | `CP_AMM_ERROR__EXCEEDED_SLIPPAGE`                              |
+| `identifyCpAmmInstruction`, `identifyCpAmmAccount`, `identifyCpAmmEvent`        | Program                       | `identifyCpAmmInstruction(instruction)`                        |
+| `cpAmmProgram()`                                                                | Program                       | A plugin for a Kit client built with `createClient().use(...)` |
+
+**Example**
+
+```typescript
+const instruction = getUpdateRewardDurationInstruction({
+  pool,
+  signer,
+  eventAuthority: await deriveEventAuthority(),
+  program: CP_AMM_PROGRAM_ADDRESS,
+  rewardIndex: 0,
+  newDuration: 86_400n,
+});
+
+const pools = await fetchAllPool(rpc, [poolA, poolB]);
+
+if (
+  identifyCpAmmInstruction(instruction) ===
+  CpAmmInstruction.UpdateRewardDuration
+) {
+  const { accounts, data } = parseUpdateRewardDurationInstruction(instruction);
+}
+```
+
+**Notes**
+
+- An instruction builder is synchronous and reads nothing, so it takes every
+  account. `eventAuthority` is `deriveEventAuthority()` and `program` is
+  `CP_AMM_PROGRAM_ADDRESS`. The `Async` variant derives the accounts that are
+  PDAs of the program, such as `position` and `positionNftAccount`, and leaves
+  them out of its input.
+- `poolAuthority` defaults to the pool authority of `CP_AMM_PROGRAM_ADDRESS`.
+- Remaining accounts are not part of an input. Append them to the
+  instruction's `accounts`.
+- An option inside a parameter struct takes `null` for none in `CpAmm` and a
+  Kit `Option` or `null` in the generated builders.
+- The generated `fetch` and `decode` functions do not check the account's
+  owner or its discriminator.
+- `fetchAll<Name>` and `fetchAllMaybe<Name>` send one `getMultipleAccounts`
+  request, which takes at most 100 addresses. `getMultipleConfigs`,
+  `getMultiplePools` and `getMultiplePositions` of `CpAmm` read any number of
+  addresses in batches.
+- The `identify` and `parse` functions do not check an instruction's
+  `programAddress`; check it before parsing. An optional account that was left
+  out holds the program address, and a parser returns `undefined` for it only
+  when that is `CP_AMM_PROGRAM_ADDRESS`. For another deployment, compare the
+  account's address with `instruction.programAddress`.
+- A `parse<Name>Instruction` function does not check the instruction's
+  discriminator. Identify the instruction first, as in the example, or call
+  `parseCpAmmInstruction`, which does both.
+- An `emit_cpi!` event is the data of an inner instruction: 8 bytes of Anchor's
+  event tag, then the event's discriminator and fields. Decode it with
+  `get<Name>EventDecoder().decode(data, 8)`.
 
 ---
 
@@ -113,34 +361,37 @@ async createPool(params: CreatePoolParams): TxBuilder
 **Parameters**
 
 ```typescript
-interface CreatePoolParams {
-  payer: PublicKey; // The wallet paying for the transaction
-  creator: PublicKey; // The creator of the pool
-  config: PublicKey; // The configuration account for the pool
-  positionNft: PublicKey; // The mint for the initial position NFT
-  tokenAMint: PublicKey; // The mint address for token A
-  tokenBMint: PublicKey; // The mint address for token B
-  activationPoint: BN | null; // The slot or timestamp for activation
-  tokenAAmount: BN; // Initial amount of token A to deposit
-  tokenBAmount: BN; // Initial amount of token B to deposit
-  initSqrtPrice: BN; // Initial sqrt price in Q64 format
-  liquidityDelta: BN; // Initial liquidity delta in Q64 format
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  isLockLiquidity?: boolean; // true if you wanna permanent lock position after pool created.
-}
+type CreatePoolParams = PoolCreator & {
+  payer: TransactionSigner; // The wallet paying for the transaction
+  config: Address; // The configuration account for the pool
+  positionNft: TransactionSigner; // The mint for the initial position NFT
+  tokenAMint: Address; // The mint address for token A
+  tokenBMint: Address; // The mint address for token B
+  activationPoint: bigint | null; // The slot or timestamp for activation
+  tokenAAmount: bigint; // Initial amount of token A to deposit
+  tokenBAmount: bigint; // Initial amount of token B to deposit
+  initSqrtPrice: bigint; // Initial sqrt price in Q64 format
+  liquidityDelta: bigint; // Initial liquidity delta in Q64 format
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+};
+
+// The creator signs the permanent lock that `isLockLiquidity` adds to the transaction.
+type PoolCreator =
+  | { creator: Address; isLockLiquidity?: false } // The creator of the pool
+  | { creator: TransactionSigner; isLockLiquidity?: boolean }; // true if you wanna permanent lock position after pool created.
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `payer`, `positionNft`, and `creator` when `isLockLiquidity` is `true`.
 
 **Example**
 
 ```typescript
 // First, fetch the config and prepare pool creation parameters
 const configState = await cpAmm.fetchConfigState(configAddress);
-const initPrice = 10; // 1 base token = 10 quote token
+const initPrice = "10"; // 1 base token = 10 quote token
 const initSqrtPrice = getSqrtPriceFromPrice(
   initPrice,
   tokenADecimal,
@@ -149,23 +400,23 @@ const initSqrtPrice = getSqrtPriceFromPrice(
 
 // Use preparePoolCreationParams to compute initial liquidity
 const { liquidityDelta } = cpAmm.preparePoolCreationParams({
-  tokenAAmount: new BN(5_000_000_000), // 5 tokenA with 9 decimals
-  tokenBAmount: new BN(50_000_000_000), // 50 tokenB with 9 decimals
+  tokenAAmount: 5_000_000_000n, // 5 tokenA with 9 decimals
+  tokenBAmount: 50_000_000_000n, // 50 tokenB with 9 decimals
   minSqrtPrice: configState.sqrtMinPrice,
   maxSqrtPrice: configState.sqrtMaxPrice,
   collectFeeMode: configState.collectFeeMode,
 });
 
-const createPoolTx = await cpAmm.createPool({
-  payer: wallet.publicKey,
-  creator: wallet.publicKey,
+const { instructions } = await cpAmm.createPool({
+  payer: wallet,
+  creator: wallet.address,
   config: configAddress,
   positionNft: positionNftMint,
   tokenAMint,
   tokenBMint,
   activationPoint: null,
-  tokenAAmount: new BN(5_000_000_000),
-  tokenBAmount: new BN(50_000_000_000),
+  tokenAAmount: 5_000_000_000n,
+  tokenBAmount: 50_000_000_000n,
   initSqrtPrice,
   liquidityDelta,
   tokenAProgram,
@@ -194,36 +445,39 @@ Creates a customizable pool with specific fee parameters, reward settings, and a
 
 ```typescript
 async createCustomPool(params: InitializeCustomizeablePoolParams): Promise<{
-  tx: Transaction;
-  pool: PublicKey;
-  position: PublicKey;
+  instructions: Instruction[];
+  pool: Address;
+  position: Address;
 }>
 ```
 
 **Parameters**
 
 ```typescript
-interface InitializeCustomizeablePoolParams {
-  payer: PublicKey; // The wallet paying for the transaction
-  creator: PublicKey; // The creator of the pool
-  positionNft: PublicKey; // The mint for the initial position NFT
-  tokenAMint: PublicKey; // The mint address for token A
-  tokenBMint: PublicKey; // The mint address for token B
-  tokenAAmount: BN; // Initial amount of token A to deposit
-  tokenBAmount: BN; // Initial amount of token B to deposit
-  sqrtMinPrice: BN; // Minimum sqrt price
-  sqrtMaxPrice: BN; // Maximum sqrt price
-  initSqrtPrice: BN; // Initial sqrt price in Q64 format
-  liquidityDelta: BN; // Initial liquidity in Q64 format
+type InitializeCustomizeablePoolParams = PoolCreator & {
+  payer: TransactionSigner; // The wallet paying for the transaction
+  positionNft: TransactionSigner; // The mint for the initial position NFT
+  tokenAMint: Address; // The mint address for token A
+  tokenBMint: Address; // The mint address for token B
+  tokenAAmount: bigint; // Initial amount of token A to deposit
+  tokenBAmount: bigint; // Initial amount of token B to deposit
+  sqrtMinPrice: bigint; // Minimum sqrt price
+  sqrtMaxPrice: bigint; // Maximum sqrt price
+  initSqrtPrice: bigint; // Initial sqrt price in Q64 format
+  liquidityDelta: bigint; // Initial liquidity in Q64 format
   poolFees: PoolFeesParams; // Fee configuration
   hasAlphaVault: boolean; // Whether the pool has an alpha vault
   collectFeeMode: number; // How fees are collected (0: BothToken, 1: OnlyB, 2: Compounding)
-  activationPoint: BN | null; // The slot or timestamp for activation (null for immediate)
+  activationPoint: bigint | null; // The slot or timestamp for activation (null for immediate)
   activationType: number; // 0: slot, 1: timestamp
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  isLockLiquidity?: boolean; // true if you wanna permanent lock position after pool created.
-}
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+};
+
+// The creator signs the permanent lock that `isLockLiquidity` adds to the transaction.
+type PoolCreator =
+  | { creator: Address; isLockLiquidity?: false } // The creator of the pool
+  | { creator: TransactionSigner; isLockLiquidity?: boolean }; // true if you wanna permanent lock position after pool created.
 
 interface PoolFeesParams {
   baseFee: BaseFee; // Base fee configuration (encoded via getBaseFeeParams)
@@ -241,31 +495,31 @@ interface PoolFeesParams {
 
 // For Fee Time Scheduler (baseFeeMode 0 or 1):
 interface FeeTimeSchedulerBaseFee {
-  cliffFeeNumerator: BN; // Starting fee numerator (e.g., 500000000 = 50%)
+  cliffFeeNumerator: bigint; // Starting fee numerator (e.g., 500000000 = 50%)
   baseFeeMode: number; // 0 = Linear, 1 = Exponential
   numberOfPeriod: number; // Number of fee reduction periods
-  periodFrequency: BN; // Time between periods (slots or seconds)
-  reductionFactor: BN; // Fee reduction per period
+  periodFrequency: bigint; // Time between periods (slots or seconds)
+  reductionFactor: bigint; // Fee reduction per period
 }
 
 // For Rate Limiter (baseFeeMode 2):
 interface RateLimiterBaseFee {
-  cliffFeeNumerator: BN; // Base fee numerator (e.g., 10000000 = 1%)
+  cliffFeeNumerator: bigint; // Base fee numerator (e.g., 10000000 = 1%)
   baseFeeMode: number; // 2 = Rate Limiter
   feeIncrementBps: number; // Fee increment in basis points per reference amount
   maxLimiterDuration: number; // Maximum duration for rate limiter
   maxFeeBps: number; // Maximum fee cap in basis points
-  referenceAmount: BN; // Reference amount for fee calculation
+  referenceAmount: bigint; // Reference amount for fee calculation
 }
 
 // For Fee Market Cap Scheduler (baseFeeMode 3 or 4):
 interface FeeMarketCapSchedulerBaseFee {
-  cliffFeeNumerator: BN; // Starting fee numerator (e.g., 500000000 = 50%)
+  cliffFeeNumerator: bigint; // Starting fee numerator (e.g., 500000000 = 50%)
   baseFeeMode: number; // 3 = Linear, 4 = Exponential
   numberOfPeriod: number; // Number of fee reduction periods
   sqrtPriceStepBps: number; // Sqrt price step in bps to advance one period
   schedulerExpirationDuration: number; // Duration after which scheduler expires
-  reductionFactor: BN; // Fee reduction per period
+  reductionFactor: bigint; // Fee reduction per period
 }
 ```
 
@@ -273,17 +527,19 @@ interface FeeMarketCapSchedulerBaseFee {
 
 An object containing:
 
-- `tx`: The transaction to sign and send
-- `pool`: The public key of the created pool
-- `position`: The public key of the initial position
+- `instructions`: The instructions to sign and send
+- `pool`: The address of the created pool
+- `position`: The address of the initial position
+
+Signers: `payer`, `positionNft`, and `creator` when `isLockLiquidity` is `true`.
 
 **Example**
 
 ```typescript
 // First, prepare the pool creation parameters
 const { initSqrtPrice, liquidityDelta } = cpAmm.preparePoolCreationParams({
-  tokenAAmount: new BN(5_000_000_000),
-  tokenBAmount: new BN(20_000_000),
+  tokenAAmount: 5_000_000_000n,
+  tokenBAmount: 20_000_000n,
   minSqrtPrice: MIN_SQRT_PRICE,
   maxSqrtPrice: MAX_SQRT_PRICE,
   collectFeeMode: CollectFeeMode.BothToken,
@@ -306,14 +562,14 @@ const poolFees: PoolFeesParams = {
   dynamicFee: dynamicFeeParams,
 };
 
-const { tx, pool, position } = await cpAmm.createCustomPool({
-  payer: wallet.publicKey,
-  creator: wallet.publicKey,
+const { instructions, pool, position } = await cpAmm.createCustomPool({
+  payer: wallet,
+  creator: wallet.address,
   positionNft: positionNftMint,
   tokenAMint: usdcMint,
   tokenBMint: btcMint,
-  tokenAAmount: new BN(5_000_000_000),
-  tokenBAmount: new BN(20_000_000),
+  tokenAAmount: 5_000_000_000n,
+  tokenBAmount: 20_000_000n,
   sqrtMinPrice: MIN_SQRT_PRICE,
   sqrtMaxPrice: MAX_SQRT_PRICE,
   initSqrtPrice: initSqrtPrice,
@@ -321,7 +577,7 @@ const { tx, pool, position } = await cpAmm.createCustomPool({
   poolFees,
   hasAlphaVault: false,
   collectFeeMode: 0, // 0: BothToken, 1: OnlyB, 2: Compounding
-  activationPoint: new BN(Date.now()),
+  activationPoint: BigInt(Date.now()),
   activationType: 1, // 0: slot, 1: timestamp
   tokenAProgram,
   tokenBProgram,
@@ -345,58 +601,63 @@ Creates a customizable pool with dynamic configuration, allowing for specific fe
 
 ```typescript
 async createCustomPoolWithDynamicConfig(params: InitializeCustomizeablePoolWithDynamicConfigParams): Promise<{
-  tx: Transaction;
-  pool: PublicKey;
-  position: PublicKey;
+  instructions: Instruction[];
+  pool: Address;
+  position: Address;
 }>
 ```
 
 **Parameters**
 
 ```typescript
-interface InitializeCustomizeablePoolWithDynamicConfigParams {
-  payer: PublicKey; // The wallet paying for the transaction
-  creator: PublicKey; // The creator of the pool
-  positionNft: PublicKey; // The mint for the initial position NFT
-  tokenAMint: PublicKey; // The mint address for token A
-  tokenBMint: PublicKey; // The mint address for token B
-  tokenAAmount: BN; // Initial amount of token A to deposit
-  tokenBAmount: BN; // Initial amount of token B to deposit
-  sqrtMinPrice: BN; // Minimum sqrt price
-  sqrtMaxPrice: BN; // Maximum sqrt price
-  initSqrtPrice: BN; // Initial sqrt price in Q64 format
-  liquidityDelta: BN; // Initial liquidity in Q64 format
+type InitializeCustomizeablePoolWithDynamicConfigParams = PoolCreator & {
+  payer: TransactionSigner; // The wallet paying for the transaction
+  positionNft: TransactionSigner; // The mint for the initial position NFT
+  tokenAMint: Address; // The mint address for token A
+  tokenBMint: Address; // The mint address for token B
+  tokenAAmount: bigint; // Initial amount of token A to deposit
+  tokenBAmount: bigint; // Initial amount of token B to deposit
+  sqrtMinPrice: bigint; // Minimum sqrt price
+  sqrtMaxPrice: bigint; // Maximum sqrt price
+  initSqrtPrice: bigint; // Initial sqrt price in Q64 format
+  liquidityDelta: bigint; // Initial liquidity in Q64 format
   poolFees: PoolFeesParams; // Fee configuration
   hasAlphaVault: boolean; // Whether the pool has an alpha vault
   collectFeeMode: number; // How fees are collected (0: BothToken, 1: OnlyB, 2: Compounding)
-  activationPoint: BN | null; // The slot or timestamp for activation (null for immediate)
+  activationPoint: bigint | null; // The slot or timestamp for activation (null for immediate)
   activationType: number; // 0: slot, 1: timestamp
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  config: PublicKey; // dynamic config account
-  poolCreatorAuthority: PublicKey; // Authority allowed to create pools with this config
-  isLockLiquidity?: boolean; // true if you wanna permanent lock position after pool created.
-}
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+  config: Address; // dynamic config account
+  poolCreatorAuthority: TransactionSigner; // Authority allowed to create pools with this config
+};
+
+// The creator signs the permanent lock that `isLockLiquidity` adds to the transaction.
+type PoolCreator =
+  | { creator: Address; isLockLiquidity?: false } // The creator of the pool
+  | { creator: TransactionSigner; isLockLiquidity?: boolean }; // true if you wanna permanent lock position after pool created.
 ```
 
 **Returns**
 
 An object containing:
 
-- `tx`: The transaction to sign and send
-- `pool`: The public key of the created pool
-- `position`: The public key of the initial position
+- `instructions`: The instructions to sign and send
+- `pool`: The address of the created pool
+- `position`: The address of the initial position
+
+Signers: `payer`, `positionNft`, `poolCreatorAuthority`, and `creator` when `isLockLiquidity` is `true`.
 
 **Example**
 
 ```typescript
 // First, prepare the pool creation parameters
-const tokenAAmount = new BN(5_000_000_000);
-const tokenBAmount = new BN(20_000_000);
+const tokenAAmount = 5_000_000_000n;
+const tokenBAmount = 20_000_000n;
 const sqrtPrice = getSqrtPriceFromPrice("172", tokenADecimal, tokenBDecimal);
 const sqrtMinPrice = getSqrtPriceFromPrice("4", tokenADecimal, tokenBDecimal);
 const sqrtMaxPrice = getSqrtPriceFromPrice("400", tokenADecimal, tokenBDecimal);
-const { initSqrtPrice, liquidityDelta } = cpAmm.getLiquidityDelta({
+const liquidityDelta = cpAmm.getLiquidityDelta({
   maxAmountTokenA: tokenAAmount,
   maxAmountTokenB: tokenBAmount,
   sqrtMaxPrice,
@@ -422,28 +683,29 @@ const poolFees: PoolFeesParams = {
   dynamicFee: dynamicFeeParams,
 };
 
-const { tx, pool, position } = await cpAmm.createCustomPoolWithDynamicConfig({
-  payer: wallet.publicKey,
-  creator: wallet.publicKey,
-  config: dynamicConfigAddress,
-  poolCreatorAuthority: poolCreatorAuth.publicKey,
-  positionNft: positionNftMint,
-  tokenAMint: usdcMint,
-  tokenBMint: btcMint,
-  tokenAAmount,
-  tokenBAmount,
-  sqrtMinPrice,
-  sqrtMaxPrice,
-  initSqrtPrice,
-  liquidityDelta,
-  poolFees,
-  hasAlphaVault: false,
-  collectFeeMode: 0, // 0: BothToken, 1: OnlyB, 2: Compounding
-  activationPoint: null,
-  activationType: 1, // 0: slot, 1: timestamp
-  tokenAProgram: TOKEN_PROGRAM_ID,
-  tokenBProgram: TOKEN_PROGRAM_ID,
-});
+const { instructions, pool, position } =
+  await cpAmm.createCustomPoolWithDynamicConfig({
+    payer: wallet,
+    creator: wallet.address,
+    config: dynamicConfigAddress,
+    poolCreatorAuthority: poolCreatorAuth,
+    positionNft: positionNftMint,
+    tokenAMint: usdcMint,
+    tokenBMint: btcMint,
+    tokenAAmount,
+    tokenBAmount,
+    sqrtMinPrice,
+    sqrtMaxPrice,
+    initSqrtPrice: sqrtPrice,
+    liquidityDelta,
+    poolFees,
+    hasAlphaVault: false,
+    collectFeeMode: 0, // 0: BothToken, 1: OnlyB, 2: Compounding
+    activationPoint: null,
+    activationType: 1, // 0: slot, 1: timestamp
+    tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+    tokenBProgram: TOKEN_PROGRAM_ADDRESS,
+  });
 ```
 
 **Notes**
@@ -468,29 +730,28 @@ async createPosition(params: CreatePositionParams): TxBuilder
 
 ```typescript
 interface CreatePositionParams {
-  owner: PublicKey; // The owner of the position
-  payer: PublicKey; // The wallet paying for the transaction
-  pool: PublicKey; // The pool to create a position in
-  positionNft: PublicKey; // The mint for the position NFT
+  owner: Address; // The owner of the position
+  payer: TransactionSigner; // The wallet paying for the transaction
+  pool: Address; // The pool to create a position in
+  positionNft: TransactionSigner; // The mint for the position NFT
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `payer`, `positionNft`.
 
 **Example**
 
 ```typescript
-const createPositionTx = await cpAmm.createPosition({
-  owner: wallet.publicKey,
-  payer: wallet.publicKey,
+const { instructions } = await cpAmm.createPosition({
+  owner: wallet.address,
+  payer: wallet,
   pool: poolAddress,
   positionNft: positionNftMint,
 });
 
-const tx = await createPositionTx.transaction();
-const result = await wallet.sendTransaction(tx, connection);
+await send(instructions, wallet);
 ```
 
 **Notes**
@@ -515,10 +776,10 @@ async updateDelegatePermission(params: UpdateDelegatePermissionParams): TxBuilde
 
 ```typescript
 interface UpdateDelegatePermissionParams {
-  owner: PublicKey; // Current owner of positionNftAccount
-  position: PublicKey; // The position account
-  positionNftAccount: PublicKey; // Token account that currently holds the position NFT
-  delegate: PublicKey; // The delegate to grant/revoke permissions for
+  owner: TransactionSigner; // Current owner of positionNftAccount
+  position: Address; // The position account
+  positionNftAccount: Address; // Token account that currently holds the position NFT
+  delegate: Address; // The delegate to grant/revoke permissions for
   permission: number; // The permission bitmask (build with encodeDelegatePermissions)
 }
 
@@ -536,7 +797,7 @@ enum PositionDelegatePermission {
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -547,8 +808,8 @@ import {
 } from "@meteora-ag/cp-amm-sdk";
 
 // Grant the delegate add/remove liquidity and claim reward permissions
-const updateDelegatePermissionTx = await cpAmm.updateDelegatePermission({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.updateDelegatePermission({
+  owner: wallet,
   position,
   positionNftAccount,
   delegate: delegateAddress,
@@ -560,13 +821,14 @@ const updateDelegatePermissionTx = await cpAmm.updateDelegatePermission({
 });
 
 // Revoke all permissions by passing an empty permission set
-const revokeTx = await cpAmm.updateDelegatePermission({
-  owner: wallet.publicKey,
-  position,
-  positionNftAccount,
-  delegate: delegateAddress,
-  permission: encodeDelegatePermissions([]),
-});
+const { instructions: revokeInstructions } =
+  await cpAmm.updateDelegatePermission({
+    owner: wallet,
+    position,
+    positionNftAccount,
+    delegate: delegateAddress,
+    permission: encodeDelegatePermissions([]),
+  });
 ```
 
 **Notes**
@@ -587,27 +849,30 @@ Calculates the liquidity delta based on the provided token amounts and price ran
 **Function**
 
 ```typescript
-getLiquidityDelta(params: LiquidityDeltaParams): BN
+getLiquidityDelta(params: LiquidityDeltaParams): bigint
 ```
 
 **Parameters**
 
 ```typescript
 interface LiquidityDeltaParams {
-  maxAmountTokenA: BN; // Maximum amount of token A to use
-  maxAmountTokenB: BN; // Maximum amount of token B to use
-  sqrtMaxPrice: BN; // Maximum sqrt price for the range
-  sqrtMinPrice: BN; // Minimum sqrt price for the range
-  sqrtPrice: BN; // Current sqrt price
+  maxAmountTokenA: bigint; // Maximum amount of token A to use
+  maxAmountTokenB: bigint; // Maximum amount of token B to use
+  sqrtMaxPrice: bigint; // Maximum sqrt price for the range
+  sqrtMinPrice: bigint; // Minimum sqrt price for the range
+  sqrtPrice: bigint; // Current sqrt price
   collectFeeMode: CollectFeeMode; // How fees are collected (BothToken, OnlyB, or Compounding)
-  tokenAInfo?: { mint: Mint; currentEpoch: number }; // Token info for Token2022 transfer fee calculations
-  tokenBInfo?: { mint: Mint; currentEpoch: number }; // Token info for Token2022 transfer fee calculations
+  tokenAInfo?: { mint: Account<Mint>; currentEpoch: bigint }; // Token info for Token2022 transfer fee calculations
+  tokenBInfo?: { mint: Account<Mint>; currentEpoch: bigint }; // Token info for Token2022 transfer fee calculations
+  tokenAAmount?: bigint; // tokenA reserves for when the pool has already been created
+  tokenBAmount?: bigint; // tokenB reserves for when the pool has already been created
+  liquidity?: bigint; // used for when the pool has already been created
 }
 ```
 
 **Returns**
 
-A BN representing the liquidity delta in Q64 format.
+A bigint representing the liquidity delta in Q64 format.
 
 ### getQuote
 
@@ -617,11 +882,11 @@ Calculates the expected output amount for a swap, including fees and slippage pr
 
 ```typescript
 getQuote(params: GetQuoteParams): {
-  swapInAmount: BN;
-  consumedInAmount: BN;
-  swapOutAmount: BN;
-  minSwapOutAmount: BN;
-  totalFee: BN;
+  swapInAmount: bigint;
+  consumedInAmount: bigint;
+  swapOutAmount: bigint;
+  minSwapOutAmount: bigint;
+  totalFee: bigint;
   priceImpact: Decimal;
 }
 ```
@@ -630,19 +895,19 @@ getQuote(params: GetQuoteParams): {
 
 ```typescript
 interface GetQuoteParams {
-  inAmount: BN; // The amount of input token to swap
-  inputTokenMint: PublicKey; // The mint of the input token
+  inAmount: bigint; // The amount of input token to swap
+  inputTokenMint: Address; // The mint of the input token
   slippage: number; // Slippage tolerance in basis points (e.g., 50 for 0.5%)
   poolState: PoolState; // The state of the pool
-  currentTime: number; // Current timestamp (for time-based fees)
-  currentSlot: number; // Current slot (for slot-based fees)
+  currentTime: bigint; // Current timestamp (for time-based fees)
+  currentSlot: bigint; // Current slot (for slot-based fees)
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   tokenADecimal: number; // The decimal of the input token
   tokenBDecimal: number; // The decimal of the output token
@@ -665,13 +930,13 @@ An object containing:
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
-const currentSlot = await connection.getSlot();
-const blockTime = await connection.getBlockTime(currentSlot);
-// `inputTokenInfo.mint` / `outputTokenInfo.mint` expect the decoded `Mint` from @solana/spl-token
-const usdcMintInfo = await getMint(connection, usdcMint);
-const btcMintInfo = await getMint(connection, btcMint);
+const currentSlot = await rpc.getSlot().send();
+const blockTime = await rpc.getBlockTime(currentSlot).send();
+// `inputTokenInfo.mint` / `outputTokenInfo.mint` expect the decoded `Mint` account from @solana-program/token-2022
+const usdcMintInfo = await fetchMint(rpc, usdcMint);
+const btcMintInfo = await fetchMint(rpc, btcMint);
 const quote = cpAmm.getQuote({
-  inAmount: new BN(100_000_000), // 100 USDC
+  inAmount: 100_000_000n, // 100 USDC
   inputTokenMint: usdcMint,
   slippage: 50, // 0.5% slippage, in basis points
   poolState,
@@ -713,44 +978,54 @@ Calculates the expected output amount or input amount for a swap depending on th
 
 ```typescript
 getQuote2(params: GetQuote2Params): {
-  includedFeeInputAmount: BN;
-  excludedFeeInputAmount: BN;
-  amountLeft: BN;
-  outputAmount: BN;
-  nextSqrtPrice: BN;
-  claimingFee: BN;
-  compoundingFee: BN;
-  protocolFee: BN;
-  referralFee: BN;
+  includedFeeInputAmount: bigint;
+  excludedFeeInputAmount: bigint;
+  amountLeft: bigint;
+  outputAmount: bigint;
+  nextSqrtPrice: bigint;
+  claimingFee: bigint;
+  compoundingFee: bigint;
+  protocolFee: bigint;
+  referralFee: bigint;
   priceImpact: Decimal;
-  minimumAmountOut?: BN;
-  maximumAmountIn?: BN;
+  minimumAmountOut?: bigint;
+  maximumAmountIn?: bigint;
 }
 ```
 
 **Parameters**
 
 ```typescript
-interface GetQuote2Params {
-  inputTokenMint: PublicKey; // The mint of the input token
+type GetQuote2Params = {
+  inputTokenMint: Address; // The mint of the input token
   slippage: number; // Slippage tolerance in basis points (e.g., 50 for 0.5%)
-  currentPoint: BN; // Current point depending on the activation type
+  currentPoint: bigint; // Current point depending on the activation type
   poolState: PoolState; // The state of the pool
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   tokenADecimal: number; // The decimal of the input token
   tokenBDecimal: number; // The decimal of the output token
   hasReferral: boolean; // Whether the swap has a referral token account
-  swapMode: SwapMode; // The swap mode
-  amountIn?: BN; // The amount of input token to swap (for ExactIn and PartialFill modes)
-  amountOut?: BN; // The amount of output token to swap (for ExactOut mode)
-}
+} & (
+  | {
+      swapMode: SwapMode.ExactIn; // The swap mode
+      amountIn: bigint; // The amount of input token to swap (for ExactIn and PartialFill modes)
+    }
+  | {
+      swapMode: SwapMode.PartialFill; // The swap mode
+      amountIn: bigint; // The amount of input token to swap (for ExactIn and PartialFill modes)
+    }
+  | {
+      swapMode: SwapMode.ExactOut; // The swap mode
+      amountOut: bigint; // The amount of output token to swap (for ExactOut mode)
+    }
+);
 ```
 
 **Returns**
@@ -774,10 +1049,7 @@ An object containing:
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
-const currentPoint = await getCurrentPoint(
-  connection,
-  poolState.activationType,
-);
+const currentPoint = await getCurrentPoint(rpc, poolState.activationType);
 const quote = cpAmm.getQuote2({
   inputTokenMint: poolState.tokenBMint,
   slippage: 50, // 0.5%, in basis points
@@ -787,7 +1059,7 @@ const quote = cpAmm.getQuote2({
   tokenBDecimal: 9,
   hasReferral: false,
   swapMode: SwapMode.PartialFill,
-  amountIn: new BN(1_000_000_000),
+  amountIn: 1_000_000_000n,
 });
 ```
 
@@ -813,23 +1085,23 @@ getDepositQuote(params: GetDepositQuoteParams): DepositQuote
 
 ```typescript
 interface GetDepositQuoteParams {
-  inAmount: BN; // The amount of input token
+  inAmount: bigint; // The amount of input token
   isTokenA: boolean; // Whether the input token is token A
-  minSqrtPrice: BN; // Minimum sqrt price
-  maxSqrtPrice: BN; // Maximum sqrt price
-  sqrtPrice: BN; // Current sqrt price
+  minSqrtPrice: bigint; // Minimum sqrt price
+  maxSqrtPrice: bigint; // Maximum sqrt price
+  sqrtPrice: bigint; // Current sqrt price
   inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   collectFeeMode: CollectFeeMode; // How fees are collected (BothToken, OnlyB, or Compounding)
-  tokenAAmount: BN; // Current token A amount in the pool (required for Compounding mode)
-  tokenBAmount: BN; // Current token B amount in the pool (required for Compounding mode)
-  liquidity: BN; // Current liquidity of the pool (required for Compounding mode)
+  tokenAAmount: bigint; // Current token A amount in the pool (required for Compounding mode)
+  tokenBAmount: bigint; // Current token B amount in the pool (required for Compounding mode)
+  liquidity: bigint; // Current liquidity of the pool (required for Compounding mode)
 }
 ```
 
@@ -848,7 +1120,7 @@ An object containing:
 const poolState = await cpAmm.fetchPoolState(poolAddress);
 
 const depositQuote = cpAmm.getDepositQuote({
-  inAmount: new BN(1_000_000_000), // 1,000 USDC
+  inAmount: 1_000_000_000n, // 1,000 USDC
   isTokenA: true, // USDC is token A
   minSqrtPrice: poolState.sqrtMinPrice,
   maxSqrtPrice: poolState.sqrtMaxPrice,
@@ -885,22 +1157,22 @@ getWithdrawQuote(params: GetWithdrawQuoteParams): WithdrawQuote
 
 ```typescript
 interface GetWithdrawQuoteParams {
-  liquidityDelta: BN; // The amount of liquidity to withdraw
-  sqrtPrice: BN; // Current sqrt price
-  maxSqrtPrice: BN; // Maximum sqrt price
-  minSqrtPrice: BN; // Minimum sqrt price
-  inputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+  liquidityDelta: bigint; // The amount of liquidity to withdraw
+  sqrtPrice: bigint; // Current sqrt price
+  maxSqrtPrice: bigint; // Maximum sqrt price
+  minSqrtPrice: bigint; // Minimum sqrt price
+  tokenATokenInfo?: {
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
-  outputTokenInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+  tokenBTokenInfo?: {
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   collectFeeMode: CollectFeeMode; // How fees are collected (BothToken, OnlyB, or Compounding)
-  tokenAAmount: BN; // Current token A amount in the pool (required for Compounding mode)
-  tokenBAmount: BN; // Current token B amount in the pool (required for Compounding mode)
-  liquidity: BN; // Current liquidity of the pool (required for Compounding mode)
+  tokenAAmount: bigint; // Current token A amount in the pool (required for Compounding mode)
+  tokenBAmount: bigint; // Current token B amount in the pool (required for Compounding mode)
+  liquidity: bigint; // Current liquidity of the pool (required for Compounding mode)
 }
 ```
 
@@ -919,7 +1191,7 @@ const poolState = await cpAmm.fetchPoolState(poolAddress);
 const positionState = await cpAmm.fetchPositionState(positionAddress);
 
 // Calculate quote for removing half the liquidity
-const liquidityToRemove = positionState.unlockedLiquidity.div(new BN(2));
+const liquidityToRemove = positionState.unlockedLiquidity / 2n;
 
 const withdrawQuote = cpAmm.getWithdrawQuote({
   liquidityDelta: liquidityToRemove,
@@ -958,36 +1230,36 @@ async swap(params: SwapParams): TxBuilder
 
 ```typescript
 interface SwapParams {
-  payer: PublicKey; // The wallet paying for the transaction
-  pool: PublicKey; // Address of the pool to swap in
-  inputTokenMint: PublicKey; // Mint of the input token
-  outputTokenMint: PublicKey; // Mint of the output token
-  amountIn: BN; // Amount of input token to swap
-  minimumAmountOut: BN; // Minimum amount of output token (slippage protection)
-  tokenAVault: PublicKey; // Pool's token A vault
-  tokenBVault: PublicKey; // Pool's token B vault
-  tokenAMint: PublicKey; // Pool's token A mint
-  tokenBMint: PublicKey; // Pool's token B mint
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  referralTokenAccount: PublicKey | null; // Referral account for fees, null if none
-  receiver?: PublicKey; // Optional receiver of the input and output tokens
+  payer: TransactionSigner; // The wallet paying for the transaction
+  pool: Address; // Address of the pool to swap in
+  inputTokenMint: Address; // Mint of the input token
+  outputTokenMint: Address; // Mint of the output token
+  amountIn: bigint; // Amount of input token to swap
+  minimumAmountOut: bigint; // Minimum amount of output token (slippage protection)
+  tokenAVault: Address; // Pool's token A vault
+  tokenBVault: Address; // Pool's token B vault
+  tokenAMint: Address; // Pool's token A mint
+  tokenBMint: Address; // Pool's token B mint
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+  referralTokenAccount: Address | null; // Referral account for fees, null if none
+  receiver?: TransactionSigner; // Optional receiver of the input and output tokens
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `payer`, and `receiver` when it is passed.
 
 **Example**
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
-const currentSlot = await connection.getSlot();
-const blockTime = await connection.getBlockTime(currentSlot);
+const currentSlot = await rpc.getSlot().send();
+const blockTime = await rpc.getBlockTime(currentSlot).send();
 // Get quote first
 const quote = cpAmm.getQuote({
-  inAmount: new BN(100_000_000), // 100 USDC
+  inAmount: 100_000_000n, // 100 USDC
   inputTokenMint: poolState.tokenAMint,
   slippage: 50, // 0.5%, in basis points
   poolState,
@@ -998,19 +1270,19 @@ const quote = cpAmm.getQuote({
 });
 
 // Execute swap
-const swapTx = await cpAmm.swap({
-  payer: wallet.publicKey,
+const { instructions } = await cpAmm.swap({
+  payer: wallet,
   pool: poolAddress,
   inputTokenMint: poolState.tokenAMint,
   outputTokenMint: poolState.tokenBMint,
-  amountIn: new BN(100_000_000),
+  amountIn: 100_000_000n,
   minimumAmountOut: quote.minSwapOutAmount,
   tokenAVault: poolState.tokenAVault,
   tokenBVault: poolState.tokenBVault,
   tokenAMint: poolState.tokenAMint,
   tokenBMint: poolState.tokenBMint,
-  tokenAProgram: TOKEN_PROGRAM_ID,
-  tokenBProgram: TOKEN_PROGRAM_ID,
+  tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+  tokenBProgram: TOKEN_PROGRAM_ADDRESS,
   referralTokenAccount: null,
 });
 ```
@@ -1039,38 +1311,35 @@ async swap2(params: Swap2Params): TxBuilder
 
 ```typescript
 interface Swap2Params {
-  payer: PublicKey; // The wallet paying for the transaction
-  pool: PublicKey; // Address of the pool to swap in
-  inputTokenMint: PublicKey; // Mint of the input token
-  outputTokenMint: PublicKey; // Mint of the output token
-  tokenAMint: PublicKey; // Pool's token A mint
-  tokenBMint: PublicKey; // Pool's token B mint
-  tokenAVault: PublicKey; // Pool's token A vault
-  tokenBVault: PublicKey; // Pool's token B vault
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  referralTokenAccount: PublicKey | null; // Referral account for fees, null if none
-  receiver?: PublicKey; // Optional receiver of the input and output tokens
+  payer: TransactionSigner; // The wallet paying for the transaction
+  pool: Address; // Address of the pool to swap in
+  inputTokenMint: Address; // Mint of the input token
+  outputTokenMint: Address; // Mint of the output token
+  tokenAMint: Address; // Pool's token A mint
+  tokenBMint: Address; // Pool's token B mint
+  tokenAVault: Address; // Pool's token A vault
+  tokenBVault: Address; // Pool's token B vault
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+  referralTokenAccount: Address | null; // Referral account for fees, null if none
+  receiver?: TransactionSigner; // Optional receiver of the input and output tokens
   // Union type: provide one of the following swap mode configurations:
-  // ExactIn: { swapMode: SwapMode.ExactIn, amountIn: BN, minimumAmountOut: BN }
-  // ExactOut: { swapMode: SwapMode.ExactOut, amountOut: BN, maximumAmountIn: BN }
-  // PartialFill: { swapMode: SwapMode.PartialFill, amountIn: BN, minimumAmountOut: BN }
+  // ExactIn: { swapMode: SwapMode.ExactIn, amountIn: bigint, minimumAmountOut: bigint }
+  // ExactOut: { swapMode: SwapMode.ExactOut, amountOut: bigint, maximumAmountIn: bigint }
+  // PartialFill: { swapMode: SwapMode.PartialFill, amountIn: bigint, minimumAmountOut: bigint }
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `payer`, and `receiver` when it is passed.
 
 **Example**
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
 const inputTokenMint = poolState.tokenAMint;
-const currentPoint = await getCurrentPoint(
-  connection,
-  poolState.activationType,
-);
+const currentPoint = await getCurrentPoint(rpc, poolState.activationType);
 // Get quote first
 const quote = cpAmm.getQuote2({
   inputTokenMint,
@@ -1081,12 +1350,12 @@ const quote = cpAmm.getQuote2({
   tokenBDecimal: 9,
   hasReferral: false,
   swapMode: SwapMode.PartialFill,
-  amountIn: new BN(1_000_000_000),
+  amountIn: 1_000_000_000n,
 });
 
 // Execute swap
-const swap2Tx = await cpAmm.swap2({
-  payer: wallet.publicKey,
+const { instructions } = await cpAmm.swap2({
+  payer: wallet,
   pool: poolAddress,
   inputTokenMint,
   outputTokenMint: poolState.tokenBMint,
@@ -1094,12 +1363,12 @@ const swap2Tx = await cpAmm.swap2({
   tokenBVault: poolState.tokenBVault,
   tokenAMint: poolState.tokenAMint,
   tokenBMint: poolState.tokenBMint,
-  tokenAProgram: TOKEN_PROGRAM_ID,
-  tokenBProgram: TOKEN_PROGRAM_ID,
+  tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+  tokenBProgram: TOKEN_PROGRAM_ADDRESS,
   referralTokenAccount: null,
   swapMode: SwapMode.PartialFill,
-  amountIn: new BN(1_000_000_000),
-  minimumAmountOut: quote.minimumAmountOut,
+  amountIn: 1_000_000_000n,
+  minimumAmountOut: quote.minimumAmountOut!,
 });
 ```
 
@@ -1127,27 +1396,27 @@ async addLiquidity(params: AddLiquidityParams): TxBuilder
 
 ```typescript
 interface AddLiquidityParams {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool address
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The ata account of position nft
-  liquidityDelta: BN; // The amount of liquidity to add in Q64 format
-  maxAmountTokenA: BN; // Maximum amount of token A to use
-  maxAmountTokenB: BN; // Maximum amount of token B to use
-  tokenAAmountThreshold: BN; // Minimum acceptable token A amount (slippage protection)
-  tokenBAmountThreshold: BN; // Minimum acceptable token B amount (slippage protection)
-  tokenAMint: PublicKey; // The mint of token A
-  tokenBMint: PublicKey; // The mint of token B
-  tokenAVault: PublicKey; // The pool's token A vault
-  tokenBVault: PublicKey; // The pool's token B vault
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool address
+  position: Address; // The position address
+  positionNftAccount: Address; // The ata account of position nft
+  liquidityDelta: bigint; // The amount of liquidity to add in Q64 format
+  maxAmountTokenA: bigint; // Maximum amount of token A to use
+  maxAmountTokenB: bigint; // Maximum amount of token B to use
+  tokenAAmountThreshold: bigint; // Minimum acceptable token A amount (slippage protection)
+  tokenBAmountThreshold: bigint; // Minimum acceptable token B amount (slippage protection)
+  tokenAMint: Address; // The mint of token A
+  tokenBMint: Address; // The mint of token B
+  tokenAVault: Address; // The pool's token A vault
+  tokenBVault: Address; // The pool's token B vault
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -1157,7 +1426,7 @@ const positionState = await cpAmm.fetchPositionState(positionAddress);
 
 // Get deposit quote
 const depositQuote = cpAmm.getDepositQuote({
-  inAmount: new BN(1_000_000_000), // 1,000 USDC
+  inAmount: 1_000_000_000n, // 1,000 USDC
   isTokenA: true,
   minSqrtPrice: poolState.sqrtMinPrice,
   maxSqrtPrice: poolState.sqrtMaxPrice,
@@ -1169,13 +1438,13 @@ const depositQuote = cpAmm.getDepositQuote({
 });
 
 // Add liquidity
-const addLiquidityTx = await cpAmm.addLiquidity({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.addLiquidity({
+  owner: wallet,
   pool: poolAddress,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
   liquidityDelta: depositQuote.liquidityDelta,
-  maxAmountTokenA: new BN(1_000_000_000),
+  maxAmountTokenA: 1_000_000_000n,
   maxAmountTokenB: depositQuote.outputAmount,
   tokenAAmountThreshold: maxAmountTokenA,
   tokenBAmountThreshold: maxAmountTokenB,
@@ -1211,33 +1480,33 @@ async createPositionAndAddLiquidity(params: CreatePositionAndAddLiquidity): TxBu
 
 ```typescript
 interface CreatePositionAndAddLiquidity {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool to create a position in
-  positionNft: PublicKey; // The mint for the position NFT
-  liquidityDelta: BN; // The amount of liquidity to add
-  maxAmountTokenA: BN; // Maximum token A amount to deposit
-  maxAmountTokenB: BN; // Maximum token B amount to deposit
-  tokenAAmountThreshold: BN; // Minimum token A threshold (slippage protection)
-  tokenBAmountThreshold: BN; // Minimum token B threshold (slippage protection)
-  tokenAMint: PublicKey; // Pool's token A mint
-  tokenBMint: PublicKey; // Pool's token B mint
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool to create a position in
+  positionNft: TransactionSigner; // The mint for the position NFT
+  liquidityDelta: bigint; // The amount of liquidity to add
+  maxAmountTokenA: bigint; // Maximum token A amount to deposit
+  maxAmountTokenB: bigint; // Maximum token B amount to deposit
+  tokenAAmountThreshold: bigint; // Minimum token A threshold (slippage protection)
+  tokenBAmountThreshold: bigint; // Minimum token B threshold (slippage protection)
+  tokenAMint: Address; // Pool's token A mint
+  tokenBMint: Address; // Pool's token B mint
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `owner`, `positionNft`.
 
 **Example**
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
-const positionNftMint = Keypair.generate();
+const positionNftMint = await generateKeyPairSigner();
 
 const depositQuote = cpAmm.getDepositQuote({
-  inAmount: new BN(1_000_000_000),
+  inAmount: 1_000_000_000n,
   isTokenA: true,
   minSqrtPrice: poolState.sqrtMinPrice,
   maxSqrtPrice: poolState.sqrtMaxPrice,
@@ -1248,19 +1517,19 @@ const depositQuote = cpAmm.getDepositQuote({
   liquidity: poolState.liquidity,
 });
 
-const tx = await cpAmm.createPositionAndAddLiquidity({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.createPositionAndAddLiquidity({
+  owner: wallet,
   pool: poolAddress,
-  positionNft: positionNftMint.publicKey,
+  positionNft: positionNftMint,
   liquidityDelta: depositQuote.liquidityDelta,
-  maxAmountTokenA: new BN(1_000_000_000),
+  maxAmountTokenA: 1_000_000_000n,
   maxAmountTokenB: depositQuote.outputAmount,
-  tokenAAmountThreshold: new BN(1_000_000_000),
+  tokenAAmountThreshold: 1_000_000_000n,
   tokenBAmountThreshold: depositQuote.outputAmount,
   tokenAMint: poolState.tokenAMint,
   tokenBMint: poolState.tokenBMint,
-  tokenAProgram: TOKEN_PROGRAM_ID,
-  tokenBProgram: TOKEN_PROGRAM_ID,
+  tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+  tokenBProgram: TOKEN_PROGRAM_ADDRESS,
 });
 ```
 
@@ -1286,26 +1555,27 @@ async removeLiquidity(params: RemoveLiquidityParams): TxBuilder
 
 ```typescript
 interface RemoveLiquidityParams {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool address
-  position: PublicKey; // The position address
-  positionNftAccount?: PublicKey; // The position NFT account
-  liquidityDelta: BN; // The amount of liquidity to remove in Q64 format
-  tokenAAmountThreshold: BN; // Minimum acceptable token A amount (slippage protection)
-  tokenBAmountThreshold: BN; // Minimum acceptable token B amount (slippage protection)
-  tokenAMint: PublicKey; // The mint of token A
-  tokenBMint: PublicKey; // The mint of token B
-  tokenAVault: PublicKey; // The pool's token A vault
-  tokenBVault: PublicKey; // The pool's token B vault
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  vestings?: Array<{ account: PublicKey }>; // Optional vesting accounts to refresh
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool address
+  position: Address; // The position address
+  positionNftAccount: Address; // The position NFT account
+  liquidityDelta: bigint; // The amount of liquidity to remove in Q64 format
+  tokenAAmountThreshold: bigint; // Minimum acceptable token A amount (slippage protection)
+  tokenBAmountThreshold: bigint; // Minimum acceptable token B amount (slippage protection)
+  tokenAMint: Address; // The mint of token A
+  tokenBMint: Address; // The mint of token B
+  tokenAVault: Address; // The pool's token A vault
+  tokenBVault: Address; // The pool's token B vault
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+  vestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts to refresh
+  currentPoint: bigint; // Current timestamp or slot number for vesting calculations
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -1314,7 +1584,7 @@ const poolState = await cpAmm.fetchPoolState(poolAddress);
 const positionState = await cpAmm.fetchPositionState(positionAddress);
 
 // Get withdraw quote for half of the liquidity
-const liquidityToRemove = positionState.unlockedLiquidity.div(new BN(2));
+const liquidityToRemove = positionState.unlockedLiquidity / 2n;
 const withdrawQuote = cpAmm.getWithdrawQuote({
   liquidityDelta: liquidityToRemove,
   sqrtPrice: poolState.sqrtPrice,
@@ -1326,20 +1596,22 @@ const withdrawQuote = cpAmm.getWithdrawQuote({
   liquidity: poolState.liquidity,
 });
 
-const removeLiquidityTx = await cpAmm.removeLiquidity({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.removeLiquidity({
+  owner: wallet,
   pool: poolAddress,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
   liquidityDelta: liquidityToRemove,
-  tokenAAmountThreshold: new BN(0),
-  tokenBAmountThreshold: new BN(0),
+  tokenAAmountThreshold: 0n,
+  tokenBAmountThreshold: 0n,
   tokenAMint: poolState.tokenAMint,
   tokenBMint: poolState.tokenBMint,
   tokenAVault: poolState.tokenAVault,
   tokenBVault: poolState.tokenBVault,
   tokenAProgram,
   tokenBProgram,
+  vestings,
+  currentPoint,
 });
 ```
 
@@ -1367,25 +1639,26 @@ async removeAllLiquidity(params: RemoveAllLiquidityParams): TxBuilder
 
 ```typescript
 interface RemoveAllLiquidityParams {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool address
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The ata account of position nft
-  tokenAAmountThreshold: BN; // Minimum acceptable token A amount (slippage protection)
-  tokenBAmountThreshold: BN; // Minimum acceptable token B amount (slippage protection)
-  tokenAMint: PublicKey; // The mint of token A
-  tokenBMint: PublicKey; // The mint of token B
-  tokenAVault: PublicKey; // The pool's token A vault
-  tokenBVault: PublicKey; // The pool's token B vault
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  vestings?: Array<{ account: PublicKey }>; // Optional vesting accounts to refresh if position has vesting lock
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool address
+  position: Address; // The position address
+  positionNftAccount: Address; // The ata account of position nft
+  tokenAAmountThreshold: bigint; // Minimum acceptable token A amount (slippage protection)
+  tokenBAmountThreshold: bigint; // Minimum acceptable token B amount (slippage protection)
+  tokenAMint: Address; // The mint of token A
+  tokenBMint: Address; // The mint of token B
+  tokenAVault: Address; // The pool's token A vault
+  tokenBVault: Address; // The pool's token B vault
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+  vestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts to refresh if position has vesting lock
+  currentPoint: bigint; // Current timestamp or slot number for vesting calculations
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -1393,19 +1666,21 @@ A transaction builder (`TxBuilder`) that can be used to build, sign, and send th
 const poolState = await cpAmm.fetchPoolState(poolAddress);
 const positionState = await cpAmm.fetchPositionState(positionAddress);
 
-const removeAllLiquidityTx = await cpAmm.removeAllLiquidity({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.removeAllLiquidity({
+  owner: wallet,
   pool: poolAddress,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
-  tokenAAmountThreshold: new BN(0),
-  tokenBAmountThreshold: new BN(0),
+  tokenAAmountThreshold: 0n,
+  tokenBAmountThreshold: 0n,
   tokenAMint: poolState.tokenAMint,
   tokenBMint: poolState.tokenBMint,
   tokenAVault: poolState.tokenAVault,
   tokenBVault: poolState.tokenBVault,
   tokenAProgram,
   tokenBProgram,
+  vestings,
+  currentPoint,
 });
 ```
 
@@ -1432,22 +1707,22 @@ async removeAllLiquidityAndClosePosition(params: RemoveAllLiquidityAndClosePosit
 
 ```typescript
 interface RemoveAllLiquidityAndClosePositionParams {
-  owner: PublicKey; // The owner of the position
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The position NFT account
+  owner: TransactionSigner; // The owner of the position
+  position: Address; // The position address
+  positionNftAccount: Address; // The position NFT account
   positionState: PositionState; // The current position state
   poolState: PoolState; // The current pool state
-  tokenAAmountThreshold: BN; // Minimum acceptable token A amount (slippage protection)
-  tokenBAmountThreshold: BN; // Minimum acceptable token B amount (slippage protection)
-  currentPoint: BN; // Current timestamp or slot number for vesting calculations
-  vestings?: Array<{ account: PublicKey; vestingState: VestingState }>; // Optional vesting accounts
+  tokenAAmountThreshold: bigint; // Minimum acceptable token A amount (slippage protection)
+  tokenBAmountThreshold: bigint; // Minimum acceptable token B amount (slippage protection)
+  currentPoint: bigint; // Current timestamp or slot number for vesting calculations
+  vestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts
   isSkipReward?: boolean; // Skip transferring rewards when a reward vault is frozen (forfeits those rewards)
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -1462,14 +1737,16 @@ if (cpAmm.isLockedPosition(positionState)) {
 }
 
 // Build transaction to remove all liquidity and close position
-const tx = await cpAmm.removeAllLiquidityAndClosePosition({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.removeAllLiquidityAndClosePosition({
+  owner: wallet,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
   positionState: positionState,
   poolState: poolState,
-  tokenAAmountThreshold: new BN(0),
-  tokenBAmountThreshold: new BN(0),
+  tokenAAmountThreshold: 0n,
+  tokenBAmountThreshold: 0n,
+  currentPoint,
+  vestings,
 });
 ```
 
@@ -1501,28 +1778,28 @@ async mergePosition(params: MergePositionParams): TxBuilder
 
 ```typescript
 interface MergePositionParams {
-  owner: PublicKey; // The owner of both positions
-  positionA: PublicKey; // Target position to merge into
-  positionB: PublicKey; // Source position to merge from
+  owner: TransactionSigner; // The owner of both positions
+  positionA: Address; // Target position to merge into
+  positionB: Address; // Source position to merge from
   positionBState: PositionState; // State of the source position
   poolState: PoolState; // State of the pool
-  positionANftAccount: PublicKey; // ata account of target position NFT
-  positionBNftAccount: PublicKey; // ata account of source position NFT
-  tokenAAmountAddLiquidityThreshold: BN; // Minimum token A amount for add liquidity
-  tokenBAmountAddLiquidityThreshold: BN; // Minimum token B amount for add liquidity
-  tokenAAmountRemoveLiquidityThreshold: BN; // Minimum token A amount for remove liquidity
-  tokenBAmountRemoveLiquidityThreshold: BN; // Minimum token B amount for remove liquidity
-  currentPoint: BN; // Current timestamp or slot number for vesting calculations
-  positionBVestings?: Array<{ account: PublicKey; vestingState: VestingState }>; // Optional vesting accounts for position B
+  positionANftAccount: Address; // ata account of target position NFT
+  positionBNftAccount: Address; // ata account of source position NFT
+  tokenAAmountAddLiquidityThreshold: bigint; // Minimum token A amount for add liquidity
+  tokenBAmountAddLiquidityThreshold: bigint; // Minimum token B amount for add liquidity
+  tokenAAmountRemoveLiquidityThreshold: bigint; // Minimum token A amount for remove liquidity
+  tokenBAmountRemoveLiquidityThreshold: bigint; // Minimum token B amount for remove liquidity
+  currentPoint: bigint; // Current timestamp or slot number for vesting calculations
+  positionBVestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts for position B
   isSkipReward?: boolean; // Skip transferring rewards when a reward vault is frozen (forfeits those rewards)
-  tokenAInfo?: { mint: Mint; currentEpoch: number }; // Token info for Token2022 transfer fee calculations
-  tokenBInfo?: { mint: Mint; currentEpoch: number }; // Token info for Token2022 transfer fee calculations
+  tokenAInfo?: { mint: Account<Mint>; currentEpoch: bigint }; // Token info for Token2022 transfer fee calculations
+  tokenBInfo?: { mint: Account<Mint>; currentEpoch: bigint }; // Token info for Token2022 transfer fee calculations
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -1538,18 +1815,20 @@ if (cpAmm.isLockedPosition(positionBState)) {
 }
 
 // Build transaction to merge positions
-const tx = await cpAmm.mergePosition({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.mergePosition({
+  owner: wallet,
   positionA: positionAAddress,
   positionB: positionBAddress,
   positionBState: positionBState,
   poolState: poolState,
   positionANftAccount: positionANftAccount,
   positionBNftAccount: positionBNftAccount,
-  tokenAAmountAddLiquidityThreshold: new BN(U64_MAX),
-  tokenBAmountAddLiquidityThreshold: new BN(u64_MAX),
-  tokenAAmountRemoveLiquidityThreshold: new BN(0),
-  tokenBAmountRemoveLiquidityThreshold: new BN(0),
+  tokenAAmountAddLiquidityThreshold: U64_MAX,
+  tokenBAmountAddLiquidityThreshold: U64_MAX,
+  tokenAAmountRemoveLiquidityThreshold: 0n,
+  tokenBAmountRemoveLiquidityThreshold: 0n,
+  currentPoint,
+  positionBVestings,
 });
 ```
 
@@ -1581,44 +1860,51 @@ async lockPosition(params: LockPositionParams): TxBuilder
 **Parameters**
 
 ```typescript
-interface LockPositionParams {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool address
-  payer: PublicKey; // The wallet paying for the transaction
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The position NFT account
-  cliffPoint: BN | null; // The cliff point (slot or timestamp)
-  periodFrequency: BN; // How often liquidity unlocks
-  cliffUnlockLiquidity: BN; // Amount to unlock at cliff
-  liquidityPerPeriod: BN; // Amount to unlock per period
+type LockPositionParams = {
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool address
+  payer: TransactionSigner; // The wallet paying for the transaction
+  position: Address; // The position address
+  positionNftAccount: Address; // The position NFT account
+  cliffPoint: bigint | null; // The cliff point (slot or timestamp)
+  periodFrequency: bigint; // How often liquidity unlocks
+  cliffUnlockLiquidity: bigint; // Amount to unlock at cliff
+  liquidityPerPeriod: bigint; // Amount to unlock per period
   numberOfPeriod: number; // Number of vesting periods
-  vestingAccount?: PublicKey; // The vesting account to create (required for when innerPosition is not provided or false)
-  innerPosition?: boolean; // Whether the position is an inner position (required to be true for when vestingAccount is not provided)
-}
+} & (
+  | {
+      vestingAccount: TransactionSigner; // The vesting account to create (required for when innerPosition is not provided or false)
+      innerPosition?: false;
+    }
+  | {
+      vestingAccount?: never;
+      innerPosition: true; // Whether the position is an inner position (required to be true for when vestingAccount is not provided)
+    }
+);
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `owner` and, unless `innerPosition` is `true`, `payer` and `vestingAccount`.
 
 **Example**
 
 With vesting account:
 
 ```typescript
-const vestingAccount = Keypair.generate();
+const vestingAccount = await generateKeyPairSigner();
 
-const lockPositionTx = await cpAmm.lockPosition({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.lockPosition({
+  owner: wallet,
   pool: poolAddress,
-  payer: wallet.publicKey,
-  vestingAccount: vestingAccount.publicKey,
+  payer: wallet,
+  vestingAccount,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
-  cliffPoint: new BN(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days cliff
-  periodFrequency: new BN(24 * 60 * 60 * 1000), // 1 day periods
-  cliffUnlockLiquidity: new BN(0), // No initial unlock
-  liquidityPerPeriod: positionState.unlockedLiquidity.div(new BN(30)), // Unlock over 30 days
+  cliffPoint: BigInt(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days cliff
+  periodFrequency: BigInt(24 * 60 * 60 * 1000), // 1 day periods
+  cliffUnlockLiquidity: 0n, // No initial unlock
+  liquidityPerPeriod: positionState.unlockedLiquidity / 30n, // Unlock over 30 days
   numberOfPeriod: 30, // 30 periods
 });
 ```
@@ -1626,16 +1912,16 @@ const lockPositionTx = await cpAmm.lockPosition({
 Without vesting account:
 
 ```typescript
-const lockPositionTx = await cpAmm.lockPosition({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.lockPosition({
+  owner: wallet,
   pool: poolAddress,
-  payer: wallet.publicKey,
+  payer: wallet,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
-  cliffPoint: new BN(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days cliff
-  periodFrequency: new BN(24 * 60 * 60 * 1000), // 1 day periods
-  cliffUnlockLiquidity: new BN(0), // No initial unlock
-  liquidityPerPeriod: positionState.unlockedLiquidity.div(new BN(30)), // Unlock over 30 days
+  cliffPoint: BigInt(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days cliff
+  periodFrequency: BigInt(24 * 60 * 60 * 1000), // 1 day periods
+  cliffUnlockLiquidity: 0n, // No initial unlock
+  liquidityPerPeriod: positionState.unlockedLiquidity / 30n, // Unlock over 30 days
   numberOfPeriod: 30, // 30 periods
   innerPosition: true,
 });
@@ -1665,17 +1951,17 @@ async permanentLockPosition(params: PermanentLockParams): TxBuilder
 
 ```typescript
 interface PermanentLockParams {
-  owner: PublicKey; // The owner of the position
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The position NFT account
-  pool: PublicKey; // The pool address
-  unlockedLiquidity: BN; // Amount of liquidity to permanently lock
+  owner: TransactionSigner; // The owner of the position
+  position: Address; // The position address
+  positionNftAccount: Address; // The position NFT account
+  pool: Address; // The pool address
+  unlockedLiquidity: bigint; // Amount of liquidity to permanently lock
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -1683,10 +1969,10 @@ A transaction builder (`TxBuilder`) that can be used to build, sign, and send th
 const positionState = await cpAmm.fetchPositionState(positionAddress);
 
 // Permanently lock half of the unlocked liquidity
-const liquidityToLock = positionState.unlockedLiquidity.div(new BN(2));
+const liquidityToLock = positionState.unlockedLiquidity / 2n;
 
-const lockTx = await cpAmm.permanentLockPosition({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.permanentLockPosition({
+  owner: wallet,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
   pool: poolAddress,
@@ -1717,17 +2003,17 @@ async refreshVesting(params: RefreshVestingParams): TxBuilder
 
 ```typescript
 interface RefreshVestingParams {
-  owner: PublicKey; // The owner of the position
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The position NFT account
-  pool: PublicKey; // The pool address
-  vestingAccounts: PublicKey[]; // Array of vesting accounts to refresh
+  owner: Address; // The owner of the position
+  position: Address; // The position address
+  positionNftAccount: Address; // The position NFT account
+  pool: Address; // The pool address
+  vestingAccounts: Address[]; // Array of vesting accounts to refresh
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. No account signs.
 
 **Example**
 
@@ -1735,8 +2021,8 @@ A transaction builder (`TxBuilder`) that can be used to build, sign, and send th
 // Get all vesting accounts for the position
 const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
 
-const refreshVestingTx = await cpAmm.refreshVesting({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.refreshVesting({
+  owner: wallet.address,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
   pool: poolAddress,
@@ -1767,32 +2053,33 @@ async claimPositionFee(params: ClaimPositionFeeParams): TxBuilder
 
 ```typescript
 interface ClaimPositionFeeParams {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool address
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The position NFT account
-  tokenAVault: PublicKey; // The pool's token A vault
-  tokenBVault: PublicKey; // The pool's token B vault
-  tokenAMint: PublicKey; // The mint of token A
-  tokenBMint: PublicKey; // The mint of token B
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  receiver?: Pubkey; // the wallet that will receive the fees (optional)
-  tempWSolAccount?: Pubkey; // the temporary wallet that will receive the fees (optional)
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool address
+  position: Address; // The position address
+  positionNftAccount: Address; // The position NFT account
+  tokenAVault: Address; // The pool's token A vault
+  tokenBVault: Address; // The pool's token B vault
+  tokenAMint: Address; // The mint of token A
+  tokenBMint: Address; // The mint of token B
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+  receiver?: Address; // the wallet that will receive the fees (optional)
+  feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is position's owner
+  tempWSolAccount?: TransactionSigner; // the temporary wallet that will receive the fees (optional)
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `owner`, `feePayer` when it is passed, and `tempWSolAccount` when it is passed and a token is native SOL.
 
 **Example**
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
 
-const claimFeeTx = await cpAmm.claimPositionFee({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.claimPositionFee({
+  owner: wallet,
   pool: poolAddress,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
@@ -1826,33 +2113,33 @@ async claimPositionFee2(params: ClaimPositionFeeParams2): TxBuilder
 **Parameters**
 
 ```typescript
-interface ClaimPositionFeeParams {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool address
-  position: PublicKey; // The position address
-  positionNftAccount: PublicKey; // The position NFT account
-  tokenAVault: PublicKey; // The pool's token A vault
-  tokenBVault: PublicKey; // The pool's token B vault
-  tokenAMint: PublicKey; // The mint of token A
-  tokenBMint: PublicKey; // The mint of token B
-  tokenAProgram: PublicKey; // Token program for token A
-  tokenBProgram: PublicKey; // Token program for token B
-  receiver: Pubkey; //  The wallet that will receive the fees
-  feePayer?: PublicKey; // Specific fee payer for transaction. Default fee payer is position's owner
+interface ClaimPositionFeeParams2 {
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool address
+  position: Address; // The position address
+  positionNftAccount: Address; // The position NFT account
+  tokenAVault: Address; // The pool's token A vault
+  tokenBVault: Address; // The pool's token B vault
+  tokenAMint: Address; // The mint of token A
+  tokenBMint: Address; // The mint of token B
+  tokenAProgram: Address; // Token program for token A
+  tokenBProgram: Address; // Token program for token B
+  receiver: Address; //  The wallet that will receive the fees
+  feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is position's owner
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `owner`, and `feePayer` when it is passed.
 
 **Example**
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
 
-const claimFeeTx = await cpAmm.claimPositionFee2({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.claimPositionFee2({
+  owner: wallet,
   pool: poolAddress,
   position: positionAddress,
   receiver: receiverAddress,
@@ -1891,31 +2178,31 @@ async initializeReward(params: InitializeRewardParams): TxBuilder
 ```typescript
 interface InitializeRewardParams {
   rewardIndex: number; // 0: for creators or admins, 1: for admins only
-  rewardDuration: BN; // Duration of the reward
-  pool: PublicKey; // The pool address
-  rewardMint: PublicKey; // The reward mint address
-  funder: PublicKey; // The
-  payer: PublicKey; // The payer address
-  creator: PublicKey; // The creator address
-  rewardMintProgram: PublicKey; // The reward mint program address
+  rewardDuration: bigint; // Duration of the reward
+  pool: Address; // The pool address
+  rewardMint: Address; // The reward mint address
+  funder: Address; // The
+  payer: TransactionSigner; // The payer address
+  creator: TransactionSigner; // The creator address
+  rewardMintProgram: Address; // The reward mint program address
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `creator`, `payer`.
 
 **Example**
 
 ```typescript
-const initializeRewardTx = await cpAmm.initializeReward({
+const { instructions } = await cpAmm.initializeReward({
   rewardIndex: 0,
-  rewardDuration: new BN(1000000000),
+  rewardDuration: 1000000000n,
   pool: poolAddress,
   rewardMint: rewardMintAddress,
-  funder: wallet.publicKey,
-  payer: wallet.publicKey,
-  creator: wallet.publicKey,
+  funder: wallet.address,
+  payer: wallet,
+  creator: wallet,
   rewardMintProgram: rewardMintProgramAddress,
 });
 ```
@@ -1946,35 +2233,35 @@ async initializeAndFundReward(params: InitializeAndFundReward): TxBuilder
 **Parameters**
 
 ```typescript
-interface InitializeAndFundRewardParams {
+interface InitializeAndFundReward {
   rewardIndex: number; // 0: for creators or admins, 1: for admins only
-  rewardDuration: BN; // Duration of the reward
-  pool: PublicKey; // The pool address
-  creator: PublicKey; // The creator address
-  payer: PublicKey; // The payer address
-  rewardMint: PublicKey; // The reward mint address
+  rewardDuration: bigint; // Duration of the reward
+  pool: Address; // The pool address
+  creator: TransactionSigner; // The creator address
+  payer: TransactionSigner; // The payer address
+  rewardMint: Address; // The reward mint address
   carryForward: boolean; // Whether to carry forward the reward
-  amount: BN; // The amount to fund
-  rewardMintProgram: PublicKey; // The reward mint program address
+  amount: bigint; // The amount to fund
+  rewardMintProgram: Address; // The reward mint program address
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `creator`, `payer`.
 
 **Example**
 
 ```typescript
-const initializeAndFundRewardTx = await cpAmm.initializeAndFundReward({
+const { instructions } = await cpAmm.initializeAndFundReward({
   rewardIndex: 0,
-  rewardDuration: new BN(1000000000),
+  rewardDuration: 1000000000n,
   pool: poolAddress,
-  creator: wallet.publicKey,
-  payer: wallet.publicKey,
+  creator: wallet,
+  payer: wallet,
   rewardMint: rewardMintAddress,
   carryForward: true,
-  amount: new BN(1000000000),
+  amount: 1000000000n,
   rewardMintProgram: rewardMintProgramAddress,
 });
 ```
@@ -2005,25 +2292,25 @@ async updateRewardDuration(params: UpdateRewardDurationParams): TxBuilder
 
 ```typescript
 interface UpdateRewardDurationParams {
-  pool: PublicKey; // The pool address
-  signer: PublicKey; // The signer of the transaction
+  pool: Address; // The pool address
+  signer: TransactionSigner; // The signer of the transaction
   rewardIndex: number; // Index of the reward to update
-  newDuration: BN; // New duration of the reward
+  newDuration: bigint; // New duration of the reward
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `signer`.
 
 **Example**
 
 ```typescript
-const updateRewardDurationTx = await cpAmm.updateRewardDuration({
+const { instructions } = await cpAmm.updateRewardDuration({
   pool: poolAddress,
-  signer: wallet.publicKey,
+  signer: wallet,
   rewardIndex: 0,
-  newDuration: new BN(1000000000),
+  newDuration: 1000000000n,
 });
 ```
 
@@ -2050,23 +2337,23 @@ async updateRewardFunder(params: UpdateRewardFunderParams): TxBuilder
 
 ```typescript
 interface UpdateRewardFunderParams {
-  pool: PublicKey; // The pool address
-  signer: PublicKey; // The signer of the transaction
+  pool: Address; // The pool address
+  signer: TransactionSigner; // The signer of the transaction
   rewardIndex: number; // Index of the reward to update
-  newFunder: PublicKey; // The new funder of the reward
+  newFunder: Address; // The new funder of the reward
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `signer`.
 
 **Example**
 
 ```typescript
-const updateRewardFunderTx = await cpAmm.updateRewardFunder({
+const { instructions } = await cpAmm.updateRewardFunder({
   pool: poolAddress,
-  signer: wallet.publicKey,
+  signer: wallet,
   rewardIndex: 0,
   newFunder: newFunderAddress,
 });
@@ -2095,30 +2382,30 @@ async fundReward(params: FundRewardParams): TxBuilder
 
 ```typescript
 interface FundRewardParams {
-  funder: PublicKey; // The funder address
+  funder: TransactionSigner; // The funder address
   rewardIndex: number; // Index of the reward to fund
-  pool: PublicKey; // The pool address
+  pool: Address; // The pool address
   carryForward: boolean; // Whether to carry forward the reward
-  amount: BN; // The amount to fund
-  rewardMint: PublicKey; // The reward token mint address
-  rewardVault: PublicKey; // The reward vault address
-  rewardMintProgram: PublicKey; // The reward mint's program id
+  amount: bigint; // The amount to fund
+  rewardMint: Address; // The reward token mint address
+  rewardVault: Address; // The reward vault address
+  rewardMintProgram: Address; // The reward mint's program id
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `funder`.
 
 **Example**
 
 ```typescript
-const fundRewardTx = await cpAmm.fundReward({
-  funder: wallet.publicKey,
+const { instructions } = await cpAmm.fundReward({
+  funder: wallet,
   rewardIndex: 0,
   pool: poolAddress,
   carryForward: true,
-  amount: new BN(1000000000),
+  amount: 1000000000n,
   rewardMint: rewardMintAddress,
   rewardVault: rewardVaultAddress,
   rewardMintProgram: rewardMintProgramAddress,
@@ -2148,20 +2435,20 @@ async claimReward(params: ClaimRewardParams): TxBuilder
 
 ```typescript
 interface ClaimRewardParams {
-  user: PublicKey; // The user claiming rewards
-  position: PublicKey; // The position address
+  user: TransactionSigner; // The user claiming rewards
+  position: Address; // The position address
   poolState: PoolState; // The current pool state
   positionState: PositionState; // The current position state
-  positionNftAccount: PublicKey; // The position NFT account
+  positionNftAccount: Address; // The position NFT account
   rewardIndex: number; // Index of the reward to claim
   isSkipReward: boolean; // Whether to skip reward transfer
-  feePayer?: PublicKey; // Specific fee payer for transaction. Default fee payer is user
+  feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is user
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `user`, and `feePayer` when it is passed.
 
 **Example**
 
@@ -2170,15 +2457,15 @@ const poolState = await cpAmm.fetchPoolState(poolAddress);
 const positionState = await cpAmm.fetchPositionState(positionAddress);
 
 // Claim reward at index 0
-const claimRewardTx = await cpAmm.claimReward({
-  user: wallet.publicKey,
+const { instructions } = await cpAmm.claimReward({
+  user: wallet,
   position: positionAddress,
   poolState: poolState,
   positionState: positionState,
   positionNftAccount: positionNftAccount,
   rewardIndex: 0,
   isSkipReward: false,
-  feePayer: wallet.publicKey,
+  feePayer: wallet,
 });
 ```
 
@@ -2207,22 +2494,22 @@ async withdrawIneligibleReward(params: WithdrawIneligibleRewardParams): TxBuilde
 ```typescript
 interface WithdrawIneligibleRewardParams {
   rewardIndex: number; // Index of the reward to withdraw
-  pool: PublicKey; // The pool address
-  funder: PublicKey; // The funder address to withdraw to
+  pool: Address; // The pool address
+  funder: TransactionSigner; // The funder address to withdraw to
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `funder`.
 
 **Example**
 
 ```typescript
-const withdrawIneligibleRewardTx = await cpAmm.withdrawIneligibleReward({
+const { instructions } = await cpAmm.withdrawIneligibleReward({
   rewardIndex: 0,
   pool: poolAddress,
-  funder: wallet.publicKey,
+  funder: wallet,
 });
 ```
 
@@ -2249,22 +2536,22 @@ async withdrawDeadLiquidityReward(params: WithdrawDeadLiquidityRewardParams): Tx
 ```typescript
 interface WithdrawDeadLiquidityRewardParams {
   rewardIndex: number; // Index of the reward to withdraw
-  pool: PublicKey; // The pool address
-  funder: PublicKey; // The funder address to withdraw to
+  pool: Address; // The pool address
+  funder: TransactionSigner; // The funder address to withdraw to
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `funder`.
 
 **Example**
 
 ```typescript
-const withdrawDeadLiquidityRewardTx = await cpAmm.withdrawDeadLiquidityReward({
+const { instructions } = await cpAmm.withdrawDeadLiquidityReward({
   rewardIndex: 0,
   pool: poolAddress,
-  funder: wallet.publicKey,
+  funder: wallet,
 });
 ```
 
@@ -2291,17 +2578,17 @@ async closePosition(params: ClosePositionParams): TxBuilder
 
 ```typescript
 interface ClosePositionParams {
-  owner: PublicKey; // The owner of the position
-  pool: PublicKey; // The pool address
-  position: PublicKey; // The position address
-  positionNftMint: PublicKey; // The position NFT mint
-  positionNftAccount: PublicKey; // The position NFT account
+  owner: TransactionSigner; // The owner of the position
+  pool: Address; // The pool address
+  position: Address; // The position address
+  positionNftMint: Address; // The position NFT mint
+  positionNftAccount: Address; // The position NFT account
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signer: `owner`.
 
 **Example**
 
@@ -2310,16 +2597,16 @@ const positionState = await cpAmm.fetchPositionState(positionAddress);
 
 // Check if position has no liquidity
 if (
-  !positionState.unlockedLiquidity.isZero() ||
-  !positionState.vestedLiquidity.isZero() ||
-  !positionState.permanentLockedLiquidity.isZero()
+  positionState.unlockedLiquidity !== 0n ||
+  positionState.vestedLiquidity !== 0n ||
+  positionState.permanentLockedLiquidity !== 0n
 ) {
   console.error("Position still has liquidity");
   return;
 }
 
-const closePositionTx = await cpAmm.closePosition({
-  owner: wallet.publicKey,
+const { instructions } = await cpAmm.closePosition({
+  owner: wallet,
   pool: positionState.pool,
   position: positionAddress,
   positionNftMint: positionState.nftMint,
@@ -2351,13 +2638,13 @@ async splitPosition(params: SplitPositionParams): TxBuilder
 
 ```typescript
 interface SplitPositionParams {
-  firstPositionOwner: PublicKey; // The owner of the first position
-  secondPositionOwner: PublicKey; // The owner of the second position
-  pool: PublicKey; // The pool address
-  firstPosition: PublicKey; // The first position address
-  firstPositionNftAccount: PublicKey; // The first position NFT account
-  secondPosition: PublicKey; // The second position address
-  secondPositionNftAccount: PublicKey; // The second position NFT account
+  firstPositionOwner: TransactionSigner; // The owner of the first position
+  secondPositionOwner: TransactionSigner; // The owner of the second position
+  pool: Address; // The pool address
+  firstPosition: Address; // The first position address
+  firstPositionNftAccount: Address; // The first position NFT account
+  secondPosition: Address; // The second position address
+  secondPositionNftAccount: Address; // The second position NFT account
   unlockedLiquidityPercentage: number; // The percentage of unlocked liquidity to split
   permanentLockedLiquidityPercentage: number; // The percentage of permanent locked liquidity to split
   feeAPercentage: number; // The percentage of fee A to split
@@ -2370,44 +2657,37 @@ interface SplitPositionParams {
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `firstPositionOwner`, `secondPositionOwner`.
 
 **Example**
 
 ```typescript
 const firstPosition = await client.getUserPositionByPool(
   poolAddress,
-  firstUser.publicKey,
+  firstUser.address,
 );
 
-const secondPositionKP = Keypair.generate();
+const secondPositionKP = await generateKeyPairSigner();
 
-const createSecondPositionTx = await client.createPosition({
-  owner: secondUser.publicKey,
-  payer: secondUser.publicKey,
-  pool: poolAddress,
-  positionNft: secondPositionKP.publicKey,
-});
+const { instructions: createSecondPositionInstructions } =
+  await client.createPosition({
+    owner: secondUser.address,
+    payer: secondUser,
+    pool: poolAddress,
+    positionNft: secondPositionKP,
+  });
 
-const createSignature = await sendAndConfirmTransaction(
-  connection,
-  createSecondPositionTx,
-  [secondUser, secondPositionKP],
-  {
-    commitment: "confirmed",
-    skipPreflight: true,
-  },
-);
-console.log("Second position created:", createSignature);
+await send(createSecondPositionInstructions, secondUser);
+console.log("Second position created");
 
 const secondPosition = await client.getUserPositionByPool(
   poolAddress,
-  secondUser.publicKey,
+  secondUser.address,
 );
 
-const splitPositionTx = await client.splitPosition({
-  firstPositionOwner: firstUser.publicKey,
-  secondPositionOwner: secondUser.publicKey,
+const { instructions } = await client.splitPosition({
+  firstPositionOwner: firstUser,
+  secondPositionOwner: secondUser,
   pool: poolAddress,
   firstPosition: firstPosition[0].position,
   firstPositionNftAccount: firstPosition[0].positionNftAccount,
@@ -2444,57 +2724,50 @@ async splitPosition2(params: SplitPosition2Params): TxBuilder
 
 ```typescript
 interface SplitPosition2Params {
-  firstPositionOwner: PublicKey; // The owner of the first position
-  secondPositionOwner: PublicKey; // The owner of the second position
-  pool: PublicKey; // The pool address
-  firstPosition: PublicKey; // The first position address
-  firstPositionNftAccount: PublicKey; // The first position NFT account
-  secondPosition: PublicKey; // The second position address
-  secondPositionNftAccount: PublicKey; // The second position NFT account
+  firstPositionOwner: TransactionSigner; // The owner of the first position
+  secondPositionOwner: TransactionSigner; // The owner of the second position
+  pool: Address; // The pool address
+  firstPosition: Address; // The first position address
+  firstPositionNftAccount: Address; // The first position NFT account
+  secondPosition: Address; // The second position address
+  secondPositionNftAccount: Address; // The second position NFT account
   numerator: number; // The numerator to split the position by, which is a percentage of the position
 }
 ```
 
 **Returns**
 
-A transaction builder (`TxBuilder`) that can be used to build, sign, and send the transaction.
+`{ instructions }`. Signers: `firstPositionOwner`, `secondPositionOwner`.
 
 **Example**
 
 ```typescript
 const firstPosition = await client.getUserPositionByPool(
   poolAddress,
-  firstUser.publicKey,
+  firstUser.address,
 );
 
-const secondPositionKP = Keypair.generate();
+const secondPositionKP = await generateKeyPairSigner();
 
-const createSecondPositionTx = await client.createPosition({
-  owner: secondUser.publicKey,
-  payer: secondUser.publicKey,
-  pool: poolAddress,
-  positionNft: secondPositionKP.publicKey,
-});
+const { instructions: createSecondPositionInstructions } =
+  await client.createPosition({
+    owner: secondUser.address,
+    payer: secondUser,
+    pool: poolAddress,
+    positionNft: secondPositionKP,
+  });
 
-const createSignature = await sendAndConfirmTransaction(
-  connection,
-  createSecondPositionTx,
-  [secondUser, secondPositionKP],
-  {
-    commitment: "confirmed",
-    skipPreflight: true,
-  },
-);
-console.log("Second position created:", createSignature);
+await send(createSecondPositionInstructions, secondUser);
+console.log("Second position created");
 
 const secondPosition = await client.getUserPositionByPool(
   poolAddress,
-  secondUser.publicKey,
+  secondUser.address,
 );
 
-const splitPosition2Tx = await client.splitPosition2({
-  firstPositionOwner: firstUser.publicKey,
-  secondPositionOwner: secondUser.publicKey,
+const { instructions } = await client.splitPosition2({
+  firstPositionOwner: firstUser,
+  secondPositionOwner: secondUser,
   pool: poolAddress,
   firstPosition: firstPosition[0].position,
   firstPositionNftAccount: firstPosition[0].positionNftAccount,
@@ -2520,7 +2793,7 @@ Fetches the Config state of the program.
 **Function**
 
 ```typescript
-async fetchConfigState(config: PublicKey): Promise<ConfigState>
+async fetchConfigState(config: Address): Promise<ConfigState>
 ```
 
 **Parameters**
@@ -2552,7 +2825,7 @@ Fetches the Pool state.
 **Function**
 
 ```typescript
-async fetchPoolState(pool: PublicKey): Promise<PoolState>
+async fetchPoolState(pool: Address): Promise<PoolState>
 ```
 
 **Parameters**
@@ -2585,7 +2858,7 @@ Fetches all Pool states by tokenAMint.
 **Function**
 
 ```typescript
-async fetchPoolStatesByTokenAMint(tokenAMint: PublicKey): Promise<Array<{ publicKey: PublicKey; account: PoolState }>>
+async fetchPoolStatesByTokenAMint(tokenAMint: Address): Promise<Array<{ publicKey: Address; account: PoolState }>>
 ```
 
 **Parameters**
@@ -2602,8 +2875,10 @@ Array of matched pool accounts and their state.
 const poolStates = await cpAmm.fetchPoolStatesByTokenAMint(tokenAMint);
 console.log(`Found ${poolStates.length} pools`);
 poolStates.forEach((pool, i) => {
-  console.log(`Pool ${i}: ${pool.publicKey.toString()}`);
-  console.log(`- Pool State: ${JSON.stringify(pool.account)}`);
+  console.log(`Pool ${i}: ${pool.publicKey}`);
+  console.log(
+    `- Pool State: ${JSON.stringify(pool.account, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`,
+  );
 });
 ```
 
@@ -2621,7 +2896,7 @@ Fetches all Pool states by tokenBMint.
 **Function**
 
 ```typescript
-async fetchPoolStatesByTokenBMint(tokenBMint: PublicKey): Promise<Array<{ publicKey: PublicKey; account: PoolState }>>
+async fetchPoolStatesByTokenBMint(tokenBMint: Address): Promise<Array<{ publicKey: Address; account: PoolState }>>
 ```
 
 **Parameters**
@@ -2653,7 +2928,7 @@ Fetches all Pool states that contain the given mint on either side of the pair (
 **Function**
 
 ```typescript
-async fetchPoolStatesByTokenMint(tokenMint: PublicKey): Promise<Array<{ publicKey: PublicKey; account: PoolState }>>
+async fetchPoolStatesByTokenMint(tokenMint: Address): Promise<Array<{ publicKey: Address; account: PoolState }>>
 ```
 
 **Parameters**
@@ -2685,7 +2960,7 @@ Fetches and decodes the pool fee configuration for a given pool. Automatically d
 **Function**
 
 ```typescript
-async fetchPoolFees(pool: PublicKey): Promise<DecodedPoolFees | null>
+async fetchPoolFees(pool: Address): Promise<DecodedPoolFees | null>
 ```
 
 **Parameters**
@@ -2700,7 +2975,9 @@ Decoded pool fees (`PodAlignedFeeTimeScheduler`, `PodAlignedFeeRateLimiter`, or 
 
 ```typescript
 const decodedFees = await cpAmm.fetchPoolFees(poolAddress);
-console.log(`Decoded fees: ${JSON.stringify(decodedFees)}`);
+console.log(
+  `Decoded fees: ${JSON.stringify(decodedFees, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`,
+);
 ```
 
 **Notes**
@@ -2717,7 +2994,7 @@ Fetches the Position state.
 **Function**
 
 ```typescript
-async fetchPositionState(position: PublicKey): Promise<PositionState>
+async fetchPositionState(position: Address): Promise<PositionState>
 ```
 
 **Parameters**
@@ -2755,7 +3032,7 @@ Fetches multiple Config states in a single RPC call.
 **Function**
 
 ```typescript
-async getMultipleConfigs(configs: PublicKey[]): Promise<ConfigState[]>
+async getMultipleConfigs(configs: Address[]): Promise<ConfigState[]>
 ```
 
 **Parameters**
@@ -2792,7 +3069,7 @@ Fetches multiple Pool states in a single RPC call.
 **Function**
 
 ```typescript
-async getMultiplePools(pools: PublicKey[]): Promise<PoolState[]>
+async getMultiplePools(pools: Address[]): Promise<PoolState[]>
 ```
 
 **Parameters**
@@ -2826,7 +3103,7 @@ Fetches multiple Position states in a single RPC call.
 **Function**
 
 ```typescript
-async getMultiplePositions(positions: PublicKey[]): Promise<PositionState[]>
+async getMultiplePositions(positions: Address[]): Promise<PositionState[]>
 ```
 
 **Parameters**
@@ -2865,7 +3142,7 @@ Retrieves all config accounts.
 **Function**
 
 ```typescript
-async getAllConfigs(): Promise<Array<{ publicKey: PublicKey; account: ConfigState }>>
+async getAllConfigs(): Promise<Array<{ publicKey: Address; account: ConfigState }>>
 ```
 
 **Returns**
@@ -2878,7 +3155,7 @@ Array of config public keys and their states.
 const configs = await cpAmm.getAllConfigs();
 console.log(`Found ${configs.length} configs`);
 configs.forEach((config, i) => {
-  console.log(`Config ${i}: ${config.publicKey.toString()}`);
+  console.log(`Config ${i}: ${config.publicKey}`);
 });
 ```
 
@@ -2895,7 +3172,7 @@ Retrieves static config public keys where:
 **Function**
 
 ```typescript
-async getStaticConfigs(): Promise<Array<{ publicKey: PublicKey; account: ConfigState }>>
+async getStaticConfigs(): Promise<Array<{ publicKey: Address; account: ConfigState }>>
 ```
 
 **Returns**
@@ -2908,8 +3185,10 @@ Array of objects containing static config public keys and their states.
 const staticConfigs = await cpAmm.getStaticConfigs();
 console.log(`Found ${staticConfigs.length} static configs`);
 staticConfigs.forEach((config, i) => {
-  console.log(`Static config ${i}: ${config.publicKey.toString()}`);
-  console.log(`- Config key state: ${JSON.stringify(config.account)}`);
+  console.log(`Static config ${i}: ${config.publicKey}`);
+  console.log(
+    `- Config key state: ${JSON.stringify(config.account, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`,
+  );
 });
 ```
 
@@ -2922,7 +3201,7 @@ Retrieves all pool accounts.
 **Function**
 
 ```typescript
-async getAllPools(): Promise<Array<{ publicKey: PublicKey; account: PoolState }>>
+async getAllPools(): Promise<Array<{ publicKey: Address; account: PoolState }>>
 ```
 
 **Returns**
@@ -2935,9 +3214,9 @@ Array of pool public keys and their states.
 const pools = await cpAmm.getAllPools();
 console.log(`Found ${pools.length} pools`);
 pools.forEach((pool, i) => {
-  console.log(`Pool ${i}: ${pool.publicKey.toString()}`);
-  console.log(`- Token A: ${pool.account.tokenAMint.toString()}`);
-  console.log(`- Token B: ${pool.account.tokenBMint.toString()}`);
+  console.log(`Pool ${i}: ${pool.publicKey}`);
+  console.log(`- Token A: ${pool.account.tokenAMint}`);
+  console.log(`- Token B: ${pool.account.tokenBMint}`);
 });
 ```
 
@@ -2950,7 +3229,7 @@ Retrieves all position accounts.
 **Function**
 
 ```typescript
-async getAllPositions(): Promise<Array<{ publicKey: PublicKey; account: PositionState }>>
+async getAllPositions(): Promise<Array<{ publicKey: Address; account: PositionState }>>
 ```
 
 **Returns**
@@ -2973,7 +3252,7 @@ Gets all positions for a specific pool.
 **Function**
 
 ```typescript
-async getAllPositionsByPool(pool: PublicKey): Promise<Array<{ publicKey: PublicKey; account: PositionState }>>
+async getAllPositionsByPool(pool: Address): Promise<Array<{ publicKey: Address; account: PositionState }>>
 ```
 
 **Parameters**
@@ -3000,7 +3279,7 @@ Gets all positions of a user for a specific pool.
 **Function**
 
 ```typescript
-async getUserPositionByPool(pool: PublicKey, user: PublicKey): Promise<Array<{ positionNftAccount: PublicKey; position: PublicKey; positionState: PositionState }>>
+async getUserPositionByPool(pool: Address, user: Address): Promise<Array<{ positionNftAccount: Address; position: Address; positionState: PositionState }>>
 ```
 
 **Parameters**
@@ -3017,7 +3296,7 @@ List of user positions for the pool.
 ```typescript
 const userPoolPositions = await cpAmm.getUserPositionByPool(
   poolAddress,
-  wallet.publicKey,
+  wallet.address,
 );
 console.log(`User has ${userPoolPositions.length} positions in this pool`);
 ```
@@ -3031,7 +3310,7 @@ Gets all positions of a user across all pools.
 **Function**
 
 ```typescript
-async getPositionsByUser(user: PublicKey): Promise<Array<{ positionNftAccount: PublicKey; position: PublicKey; positionState: PositionState }>>
+async getPositionsByUser(user: Address): Promise<Array<{ positionNftAccount: Address; position: Address; positionState: PositionState }>>
 ```
 
 **Parameters**
@@ -3045,7 +3324,7 @@ Array of user positions already sorted by liquidity.
 **Example**
 
 ```typescript
-const userPositions = await cpAmm.getPositionsByUser(wallet.publicKey);
+const userPositions = await cpAmm.getPositionsByUser(wallet.address);
 console.log(`User has ${userPositions.length} total positions`);
 ```
 
@@ -3063,7 +3342,7 @@ Gets all positions of a user in pools that contain the given token mint on eithe
 **Function**
 
 ```typescript
-async getPositionsByUserAndTokenMint(user: PublicKey, tokenMint: PublicKey): Promise<Array<{ positionNftAccount: PublicKey; position: PublicKey; positionState: PositionState; pool: PublicKey; poolState: PoolState }>>
+async getPositionsByUserAndTokenMint(user: Address, tokenMint: Address): Promise<Array<{ positionNftAccount: Address; position: Address; positionState: PositionState; pool: Address; poolState: PoolState }>>
 ```
 
 **Parameters**
@@ -3080,10 +3359,8 @@ Array of user positions (sorted by total liquidity, descending) with the pool ad
 ```typescript
 const positions = await cpAmm.getPositionsByUserAndTokenMint(user, tokenMint);
 positions.forEach(({ position, pool, poolState }) => {
-  console.log(`Position ${position.toString()} in pool ${pool.toString()}`);
-  console.log(
-    `- Pair: ${poolState.tokenAMint.toString()} / ${poolState.tokenBMint.toString()}`,
-  );
+  console.log(`Position ${position} in pool ${pool}`);
+  console.log(`- Pair: ${poolState.tokenAMint} / ${poolState.tokenBMint}`);
 });
 ```
 
@@ -3102,7 +3379,7 @@ Gets positions in a pool where the wallet is the delegate on the position NFT.
 **Function**
 
 ```typescript
-async getDelegatePositionByPool(pool: PublicKey, delegate: PublicKey): Promise<Array<{ positionNftAccount: PublicKey; position: PublicKey; positionState: PositionState }>>
+async getDelegatePositionByPool(pool: Address, delegate: Address): Promise<Array<{ positionNftAccount: Address; position: Address; positionState: PositionState }>>
 ```
 
 **Parameters**
@@ -3133,7 +3410,7 @@ Gets all positions where the wallet is the delegate on the position NFT.
 **Function**
 
 ```typescript
-async getPositionsByDelegate(delegate: PublicKey): Promise<Array<{ positionNftAccount: PublicKey; position: PublicKey; positionState: PositionState }>>
+async getPositionsByDelegate(delegate: Address): Promise<Array<{ positionNftAccount: Address; position: Address; positionState: PositionState }>>
 ```
 
 **Parameters**
@@ -3160,7 +3437,7 @@ Gets delegated positions in pools that contain the given token mint on either si
 **Function**
 
 ```typescript
-async getPositionsByDelegateAndTokenMint(delegate: PublicKey, tokenMint: PublicKey): Promise<Array<{ positionNftAccount: PublicKey; position: PublicKey; positionState: PositionState; pool: PublicKey; poolState: PoolState }>>
+async getPositionsByDelegateAndTokenMint(delegate: Address, tokenMint: Address): Promise<Array<{ positionNftAccount: Address; position: Address; positionState: PositionState; pool: Address; poolState: PoolState }>>
 ```
 
 **Parameters**
@@ -3190,7 +3467,7 @@ Retrieves all vesting accounts associated with a position.
 **Function**
 
 ```typescript
-async getAllVestingsByPosition(position: PublicKey): Promise<Array<{ publicKey: PublicKey; account: VestingState }>>
+async getAllVestingsByPosition(position: Address): Promise<Array<{ publicKey: Address; account: VestingState }>>
 ```
 
 **Parameters**
@@ -3281,8 +3558,8 @@ Checks if a position can be unlocked based on its locking state and vesting sche
 ```typescript
 canUnlockPosition(
   positionState: PositionState,
-  vestings: Array<{ account: PublicKey; vestingState: VestingState }>,
-  currentPoint: BN,
+  vestings: Array<{ account: Address; vestingState: VestingState }>,
+  currentPoint: bigint,
 ): { canUnlock: boolean; reason?: string }
 ```
 
@@ -3304,12 +3581,12 @@ An object containing:
 ```typescript
 const positionState = await cpAmm.fetchPositionState(positionAddress);
 const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
-const currentSlot = await connection.getSlot();
+const currentSlot = await rpc.getSlot().send();
 
 const { canUnlock, reason } = cpAmm.canUnlockPosition(
   positionState,
   vestings.map((v) => ({ account: v.publicKey, vestingState: v.account })),
-  new BN(currentSlot),
+  currentSlot,
 );
 
 if (canUnlock) {
@@ -3334,7 +3611,7 @@ Checks if a pool exists.
 **Function**
 
 ```typescript
-async isPoolExist(pool: PublicKey): Promise<boolean>
+async isPoolExist(pool: Address): Promise<boolean>
 ```
 
 **Parameters**
@@ -3374,12 +3651,18 @@ preparePoolCreationParams(params: PreparePoolCreationParams): PreparedPoolCreati
 
 ```typescript
 interface PreparePoolCreationParams {
-  tokenAAmount: BN; // Initial amount of token A to deposit
-  tokenBAmount: BN; // Initial amount of token B to deposit
-  minSqrtPrice: BN; // Minimum sqrt price
-  maxSqrtPrice: BN; // Maximum sqrt price
-  tokenAInfo?: any; // Token info for Token2022 transfer fee calculations
-  tokenBInfo?: any; // Token info for Token2022 transfer fee calculations
+  tokenAAmount: bigint; // Initial amount of token A to deposit
+  tokenBAmount: bigint; // Initial amount of token B to deposit
+  minSqrtPrice: bigint; // Minimum sqrt price
+  maxSqrtPrice: bigint; // Maximum sqrt price
+  tokenAInfo?: {
+    mint: Account<Mint>;
+    currentEpoch: bigint;
+  }; // Token info for Token2022 transfer fee calculations
+  tokenBInfo?: {
+    mint: Account<Mint>;
+    currentEpoch: bigint;
+  }; // Token info for Token2022 transfer fee calculations
   collectFeeMode: CollectFeeMode; // How fees are collected (BothToken, OnlyB, or Compounding)
 }
 ```
@@ -3395,8 +3678,8 @@ An object containing:
 
 ```typescript
 const { initSqrtPrice, liquidityDelta } = cpAmm.preparePoolCreationParams({
-  tokenAAmount: new BN(1_000_000_000), // 1,000 USDC with 6 decimals
-  tokenBAmount: new BN(5_000_000_000), // 5 SOL with 9 decimals
+  tokenAAmount: 1_000_000_000n, // 1,000 USDC with 6 decimals
+  tokenBAmount: 5_000_000_000n, // 5 SOL with 9 decimals
   minSqrtPrice: MIN_SQRT_PRICE,
   maxSqrtPrice: MAX_SQRT_PRICE,
   collectFeeMode: CollectFeeMode.BothToken,
@@ -3421,20 +3704,20 @@ Calculates liquidity delta for single-sided pool creation where only token A is 
 **Function**
 
 ```typescript
-preparePoolCreationSingleSide(params: PreparePoolCreationSingleSide): BN
+preparePoolCreationSingleSide(params: PreparePoolCreationSingleSide): bigint
 ```
 
 **Parameters**
 
 ```typescript
 interface PreparePoolCreationSingleSide {
-  tokenAAmount: BN; // Amount of token A to deposit
-  minSqrtPrice: BN; // Minimum sqrt price
-  maxSqrtPrice: BN; // Maximum sqrt price
-  initSqrtPrice: BN; // Initial sqrt price (must equal minSqrtPrice)
+  tokenAAmount: bigint; // Amount of token A to deposit
+  minSqrtPrice: bigint; // Minimum sqrt price
+  maxSqrtPrice: bigint; // Maximum sqrt price
+  initSqrtPrice: bigint; // Initial sqrt price (must equal minSqrtPrice)
   tokenAInfo?: {
-    mint: Mint;
-    currentEpoch: number;
+    mint: Account<Mint>;
+    currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
   collectFeeMode: CollectFeeMode; // How fees are collected (BothToken, OnlyB, or Compounding)
 }
@@ -3442,7 +3725,7 @@ interface PreparePoolCreationSingleSide {
 
 **Returns**
 
-A BN representing the liquidity delta.
+A bigint representing the liquidity delta.
 
 **Example**
 
@@ -3453,7 +3736,7 @@ const initSqrtPrice = getSqrtPriceFromPrice(
   tokenBDecimal,
 );
 const liquidityDelta = cpAmm.preparePoolCreationSingleSide({
-  tokenAAmount: new BN(10_000_000_000),
+  tokenAAmount: 10_000_000_000n,
   minSqrtPrice: initSqrtPrice,
   maxSqrtPrice: MAX_SQRT_PRICE,
   initSqrtPrice,
@@ -3480,7 +3763,7 @@ Checks if a vesting schedule is ready for full release.
 ```typescript
 function isVestingComplete(
   vestingData: VestingState,
-  currentPoint: BN,
+  currentPoint: bigint,
 ): boolean;
 ```
 
@@ -3498,7 +3781,7 @@ Boolean indicating whether the vesting schedule is complete and all liquidity ca
 ```typescript
 const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
 if (vestings.length > 0) {
-  const isComplete = isVestingComplete(vestings[0].account, new BN(Date.now()));
+  const isComplete = isVestingComplete(vestings[0].account, BigInt(Date.now()));
   if (isComplete) {
     console.log("Vesting schedule is complete, all liquidity can be released");
   } else {
@@ -3523,7 +3806,7 @@ Gets the total amount of liquidity in the vesting schedule.
 **Function**
 
 ```typescript
-function getTotalLockedLiquidity(vestingData: VestingState): BN;
+function getTotalLockedLiquidity(vestingData: VestingState): bigint;
 ```
 
 **Parameters**
@@ -3532,7 +3815,7 @@ function getTotalLockedLiquidity(vestingData: VestingState): BN;
 
 **Returns**
 
-The total locked liquidity amount as a BN.
+The total locked liquidity amount as a bigint.
 
 **Example**
 
@@ -3562,8 +3845,8 @@ Calculates the available liquidity to withdraw based on vesting schedule.
 ```typescript
 function getAvailableVestingLiquidity(
   vestingData: VestingState,
-  currentPoint: BN,
-): BN;
+  currentPoint: bigint,
+): bigint;
 ```
 
 **Parameters**
@@ -3573,7 +3856,7 @@ function getAvailableVestingLiquidity(
 
 **Returns**
 
-The amount of liquidity available to withdraw as a BN.
+The amount of liquidity available to withdraw as a bigint.
 
 **Example**
 
@@ -3582,7 +3865,7 @@ const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
 if (vestings.length > 0) {
   const availableLiquidity = getAvailableVestingLiquidity(
     vestings[0].account,
-    new BN(Date.now()),
+    BigInt(Date.now()),
   );
   console.log(
     `Available liquidity to withdraw: ${availableLiquidity.toString()}`,
@@ -3597,22 +3880,22 @@ Calculates the maximum amount after applying a slippage rate.
 **Function**
 
 ```typescript
-function getMaxAmountWithSlippage(amount: BN, rate: number): BN;
+function getMaxAmountWithSlippage(amount: bigint, rate: number): bigint;
 ```
 
 **Parameters**
 
-- `amount`: The base amount as a BN
+- `amount`: The base amount as a bigint
 - `rate`: The slippage rate as a percentage (e.g., 0.5 for 0.5%)
 
 **Returns**
 
-The maximum amount after applying slippage as a BN.
+The maximum amount after applying slippage as a bigint.
 
 **Example**
 
 ```typescript
-const tokenAmount = new BN(1_000_000_000); // 1,000 tokens
+const tokenAmount = 1_000_000_000n; // 1,000 tokens
 const slippageRate = 0.5; // 0.5% slippage allowance
 const maxAmount = getMaxAmountWithSlippage(tokenAmount, slippageRate);
 console.log(`Maximum amount with slippage: ${maxAmount.toString()}`);
@@ -3635,26 +3918,26 @@ Calculates the minimum amount after applying a slippage rate.
 
 ```typescript
 function getAmountWithSlippage(
-  amount: BN,
+  amount: bigint,
   slippageBps: number,
   swapMode: SwapMode,
-): BN;
+): bigint;
 ```
 
 **Parameters**
 
-- `amount`: The base amount as a BN
+- `amount`: The base amount as a bigint
 - `slippageBps`: The slippage rate in basis points (e.g., 100 bps for 1%)
 - `swapMode`: The swap mode (ExactIn, PartialFill, ExactOut)
 
 **Returns**
 
-The minimum amount after applying slippage as a BN (for ExactIn/PartialFill) or maximum amount in (for ExactOut).
+The minimum amount after applying slippage as a bigint (for ExactIn/PartialFill) or maximum amount in (for ExactOut).
 
 **Example**
 
 ```typescript
-const expectedOutput = new BN(1_000_000_000); // 1,000 tokens
+const expectedOutput = 1_000_000_000n; // 1,000 tokens
 const slippageBps = 50; // 0.5% slippage allowance
 const amountWithSlippage = getAmountWithSlippage(
   expectedOutput,
@@ -3680,13 +3963,24 @@ Calculates the price impact as a percentage.
 **Function**
 
 ```typescript
-function getPriceImpact(actualAmount: BN, idealAmount: BN): number;
+function getPriceImpact(
+  amountIn: bigint,
+  amountOut: bigint,
+  currentSqrtPrice: bigint,
+  aToB: boolean,
+  tokenADecimal: number,
+  tokenBDecimal: number,
+): Decimal;
 ```
 
 **Parameters**
 
-- `actualAmount`: The actual amount after slippage in token units
-- `idealAmount`: The theoretical amount without slippage in token units
+- `amountIn`: Input amount (in base units)
+- `amountOut`: Output amount (in base units)
+- `currentSqrtPrice`: Current pool sqrt price (spot price)
+- `aToB`: Direction of swap: true for token A to token B, false for token B to token A
+- `tokenADecimal`: Decimal places for token A
+- `tokenBDecimal`: Decimal places for token B
 
 **Returns**
 
@@ -3695,16 +3989,24 @@ The price impact as a percentage (e.g., 1.5 means 1.5%).
 **Example**
 
 ```typescript
-const idealAmount = new BN(1_000_000_000); // 1,000 tokens (theoretical)
-const actualAmount = new BN(990_000_000); // 990 tokens (actual)
-const impact = getPriceImpact(actualAmount, idealAmount);
+const poolState = await cpAmm.fetchPoolState(poolAddress);
+const amountIn = 1_000_000_000n; // 1,000 tokens in
+const amountOut = 990_000_000n; // 990 tokens out
+const impact = getPriceImpact(
+  amountIn,
+  amountOut,
+  poolState.sqrtPrice,
+  true,
+  6, // token A has 6 decimals
+  9, // token B has 9 decimals
+);
 console.log(`Price impact: ${impact.toFixed(2)}%`);
 ```
 
 **Notes**
 
 - Used to express how much a transaction will affect the price
-- Formula: ((idealAmount - actualAmount) / idealAmount) \* 100
+- Formula: abs(executionPrice - spotPrice) / spotPrice \* 100
 - Higher price impact indicates a greater effect on the market price
 - Common use case: Showing users the effect of their swap on the pool
 
@@ -3720,10 +4022,10 @@ Converts a sqrt price in Q64 format to a human-readable price.
 
 ```typescript
 function getPriceFromSqrtPrice(
-  sqrtPrice: BN,
+  sqrtPrice: bigint,
   tokenADecimal: number,
   tokenBDecimal: number,
-): string;
+): Decimal;
 ```
 
 **Parameters**
@@ -3734,7 +4036,7 @@ function getPriceFromSqrtPrice(
 
 **Returns**
 
-The price as a string in human-readable format.
+The price as a Decimal in human-readable format.
 
 **Example**
 
@@ -3768,7 +4070,7 @@ function getSqrtPriceFromPrice(
   price: string,
   tokenADecimal: number,
   tokenBDecimal: number,
-): BN;
+): bigint;
 ```
 
 **Parameters**
@@ -3779,7 +4081,7 @@ function getSqrtPriceFromPrice(
 
 **Returns**
 
-The sqrt price as a BN in Q64 format.
+The sqrt price as a bigint in Q64 format.
 
 **Example**
 
@@ -3813,14 +4115,14 @@ These helpers are **display-only**. The program transfers raw amounts and stores
 
 ```typescript
 function getScaledUiAmountMultiplier(
-  mint: Mint,
-  unixTimestamp: number,
+  mint: Account<Mint>,
+  unixTimestamp: bigint,
 ): Decimal;
 ```
 
 **Parameters**
 
-- `mint`: Unpacked mint whose TLV data is searched for `ScaledUiAmountConfig`
+- `mint`: Decoded mint whose extensions are searched for `ScaledUiAmountConfig`
 - `unixTimestamp`: On-chain unix timestamp, used to resolve a scheduled multiplier switch
 
 **Returns**
@@ -3843,9 +4145,9 @@ An amount is scaled by the multiplier of the mint that the amount belongs to. A 
 class TokenScale {
   static default(): TokenScale;
   static fromMints(
-    baseMint: Mint,
-    quoteMint: Mint,
-    unixTimestamp: number,
+    baseMint: Account<Mint>,
+    quoteMint: Account<Mint>,
+    unixTimestamp: bigint,
   ): TokenScale;
   static fromMultipliers(
     baseMultiplier: Decimal.Value,
@@ -3856,8 +4158,8 @@ class TokenScale {
   unscalePrice(price: Decimal): Decimal;
   scalePriceString(price: string): string;
   unscalePriceString(price: string): string;
-  scaleAmount(amount: BN | Decimal, isBaseToken: boolean): Decimal;
-  unscaleAmount(amount: BN | Decimal, isBaseToken: boolean): Decimal;
+  scaleAmount(amount: bigint | Decimal, isBaseToken: boolean): Decimal;
+  unscaleAmount(amount: bigint | Decimal, isBaseToken: boolean): Decimal;
 }
 ```
 
@@ -3886,11 +4188,11 @@ Calculates unclaimed fees and rewards for a position.
 function getUnClaimLpFee(
   poolState: PoolState,
   positionState: PositionState,
-  currentTime?: BN,
+  currentTime?: bigint,
 ): {
-  feeTokenA: BN;
-  feeTokenB: BN;
-  rewards: BN[];
+  feeTokenA: bigint;
+  feeTokenB: bigint;
+  rewards: bigint[];
 };
 ```
 
@@ -3922,49 +4224,6 @@ unclaimed.rewards.forEach((reward, i) => {
 });
 ```
 
-### getBaseFeeNumerator
-
-Calculates the current base fee numerator based on the configured fee scheduler mode and elapsed periods.
-
-**Function**
-
-```typescript
-function getBaseFeeNumerator(
-  cliffFeeNumerator: BN,
-  numberOfPeriod: number,
-  periodFrequency: BN,
-  reductionFactor: BN,
-  baseFeeMode: BaseFeeMode,
-  currentPoint: BN,
-  activationPoint: BN,
-): BN;
-```
-
-**Parameters**
-
-- `baseFeeMode`: The fee reduction mode (Fee Scheduler Linear or Exponential)
-- `cliffFeeNumerator`: The initial maximum fee numerator (starting point)
-- `period`: The number of elapsed periods since fee reduction began
-- `reductionFactor`: The rate of fee reduction per period
-
-**Mathematical Formula**
-
-**Linear Mode:**
-
-```
-fee = cliffFeeNumerator - (period × reductionFactor)
-```
-
-**Exponential Mode:**
-
-```
-fee = cliffFeeNumerator × (1 - reductionFactor/BASIS_POINT_MAX)^period
-```
-
-**Returns**
-
-- `BN`: The calculated base fee numerator for the current period
-
 ### getDynamicFeeNumerator
 
 Calculates a dynamic fee component based on market volatility
@@ -3973,10 +4232,10 @@ Calculates a dynamic fee component based on market volatility
 
 ```typescript
 function getDynamicFeeNumerator(
-  volatilityAccumulator: BN,
-  binStep: BN,
-  variableFeeControl: BN,
-): BN;
+  volatilityAccumulator: bigint,
+  binStep: bigint,
+  variableFeeControl: bigint,
+): bigint;
 ```
 
 **Parameters**
@@ -3995,7 +4254,7 @@ dynamicFee = (vFee + 99,999,999,999) ÷ 100,000,000,000
 
 **Returns**
 
-- `BN`: The calculated dynamic fee numerator
+- `bigint`: The calculated dynamic fee numerator
 - Returns `0` if `variableFeeControl` is zero (dynamic fees disabled)
 
 ### bpsToFeeNumerator
@@ -4055,7 +4314,6 @@ getBaseFeeParams(
 **Parameters**
 
 ```typescript
-connection: Connection, // rpc connection
 baseFeeParams: {
   baseFeeMode: BaseFeeMode; // base fee mode
   rateLimiterParam?: { // if you choose BaseFeeMode.RateLimiter mode
@@ -4083,7 +4341,7 @@ baseFeeParams: {
 
 **Returns**
 
-The base fee parameters in encoded Borsh format. (data: number[])
+The base fee parameters in encoded Borsh format. (data: ReadonlyUint8Array)
 
 **Example**
 
@@ -4102,7 +4360,7 @@ const baseFee = getBaseFeeParams({
 
 **Notes**
 
-- Returns the base fee parameters in encoded Borsh format. (data: number[])
+- Returns the base fee parameters in encoded Borsh format. (data: ReadonlyUint8Array)
 
 ### getDynamicFeeParams
 
@@ -4120,7 +4378,7 @@ Calculates the parameters needed for dynamic fee. This function will always retu
 
 These functions are used to encode and decode base fee parameters. There are two serialization formats:
 
-- **Borsh format (30 bytes)**: Used in `EvtInitializePool` events
+- **Borsh format (27 bytes)**: Used in `EvtInitializePool` events
 - **PodAligned format (32 bytes)**: Used in `poolState` account data
 
 ### encodeFeeTimeSchedulerParams
@@ -4131,12 +4389,12 @@ Encodes Fee Time Scheduler parameters into Borsh format for pool creation.
 
 ```typescript
 encodeFeeTimeSchedulerParams(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  periodFrequency: BN,
-  reductionFactor: BN,
+  periodFrequency: bigint,
+  reductionFactor: bigint,
   baseFeeMode: BaseFeeMode
-): Buffer
+): ReadonlyUint8Array
 ```
 
 **Parameters**
@@ -4149,16 +4407,16 @@ encodeFeeTimeSchedulerParams(
 
 **Returns**
 
-A `Buffer` containing the Borsh-encoded fee parameters.
+A `ReadonlyUint8Array` containing the Borsh-encoded fee parameters.
 
 **Example**
 
 ```typescript
 const encoded = encodeFeeTimeSchedulerParams(
-  new BN(500000000), // 50% starting fee
+  500000000n, // 50% starting fee
   100, // 100 periods
-  new BN(6), // 6 seconds between periods
-  new BN(4900000), // reduction factor
+  6n, // 6 seconds between periods
+  4900000n, // reduction factor
   BaseFeeMode.FeeTimeSchedulerLinear,
 );
 ```
@@ -4173,13 +4431,13 @@ Encodes Fee Market Cap Scheduler parameters into Borsh format for pool creation.
 
 ```typescript
 encodeFeeMarketCapSchedulerParams(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
   sqrtPriceStepBps: number,
   schedulerExpirationDuration: number,
-  reductionFactor: BN,
+  reductionFactor: bigint,
   baseFeeMode: BaseFeeMode
-): Buffer
+): ReadonlyUint8Array
 ```
 
 **Parameters**
@@ -4193,17 +4451,17 @@ encodeFeeMarketCapSchedulerParams(
 
 **Returns**
 
-A `Buffer` containing the Borsh-encoded fee parameters.
+A `ReadonlyUint8Array` containing the Borsh-encoded fee parameters.
 
 **Example**
 
 ```typescript
 const encoded = encodeFeeMarketCapSchedulerParams(
-  new BN(500000000), // 50% starting fee
+  500000000n, // 50% starting fee
   100, // 100 periods
   100, // 1% sqrt price step
   86400, // 24 hours expiration
-  new BN(4950000), // reduction factor
+  4950000n, // reduction factor
   BaseFeeMode.FeeMarketCapSchedulerLinear,
 );
 ```
@@ -4218,12 +4476,12 @@ Encodes Rate Limiter parameters into Borsh format for pool creation.
 
 ```typescript
 encodeFeeRateLimiterParams(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   feeIncrementBps: number,
   maxLimiterDuration: number,
   maxFeeBps: number,
-  referenceAmount: BN
-): Buffer
+  referenceAmount: bigint
+): ReadonlyUint8Array
 ```
 
 **Parameters**
@@ -4236,17 +4494,17 @@ encodeFeeRateLimiterParams(
 
 **Returns**
 
-A `Buffer` containing the Borsh-encoded fee parameters.
+A `ReadonlyUint8Array` containing the Borsh-encoded fee parameters.
 
 **Example**
 
 ```typescript
 const encoded = encodeFeeRateLimiterParams(
-  new BN(10000000), // 1% base fee
+  10000000n, // 1% base fee
   10, // 0.1% fee increment per reference amount
   10, // 10 slots/seconds max duration
   5000, // 50% max fee cap
-  new BN(1000000000), // 1 SOL reference amount
+  1000000000n, // 1 SOL reference amount
 );
 ```
 
@@ -4259,23 +4517,22 @@ Decodes Borsh-encoded Fee Time Scheduler parameters (from `EvtInitializePool` ev
 **Function**
 
 ```typescript
-decodeFeeTimeSchedulerParams(data: Buffer): BorshFeeTimeScheduler
+decodeFeeTimeSchedulerParams(data: ReadonlyUint8Array): BorshFeeTimeScheduler
 ```
 
 **Parameters**
 
-- `data`: A `Buffer` containing Borsh-encoded fee data (30 bytes)
+- `data`: A `ReadonlyUint8Array` containing Borsh-encoded fee data (27 bytes)
 
 **Returns**
 
 ```typescript
 interface BorshFeeTimeScheduler {
-  cliffFeeNumerator: BN;
+  cliffFeeNumerator: bigint;
   numberOfPeriod: number;
-  periodFrequency: BN;
-  reductionFactor: BN;
+  periodFrequency: bigint;
+  reductionFactor: bigint;
   baseFeeMode: number;
-  padding: number[];
 }
 ```
 
@@ -4297,24 +4554,23 @@ Decodes Borsh-encoded Fee Market Cap Scheduler parameters (from `EvtInitializePo
 **Function**
 
 ```typescript
-decodeFeeMarketCapSchedulerParams(data: Buffer): BorshFeeMarketCapScheduler
+decodeFeeMarketCapSchedulerParams(data: ReadonlyUint8Array): BorshFeeMarketCapScheduler
 ```
 
 **Parameters**
 
-- `data`: A `Buffer` containing Borsh-encoded fee data (30 bytes)
+- `data`: A `ReadonlyUint8Array` containing Borsh-encoded fee data (27 bytes)
 
 **Returns**
 
 ```typescript
 interface BorshFeeMarketCapScheduler {
-  cliffFeeNumerator: BN;
+  cliffFeeNumerator: bigint;
   numberOfPeriod: number;
   sqrtPriceStepBps: number;
   schedulerExpirationDuration: number;
-  reductionFactor: BN;
+  reductionFactor: bigint;
   baseFeeMode: number;
-  padding: number[];
 }
 ```
 
@@ -4336,24 +4592,23 @@ Decodes Borsh-encoded Rate Limiter parameters (from `EvtInitializePool` events).
 **Function**
 
 ```typescript
-decodeFeeRateLimiterParams(data: Buffer): BorshFeeRateLimiter
+decodeFeeRateLimiterParams(data: ReadonlyUint8Array): BorshFeeRateLimiter
 ```
 
 **Parameters**
 
-- `data`: A `Buffer` containing Borsh-encoded fee data (30 bytes)
+- `data`: A `ReadonlyUint8Array` containing Borsh-encoded fee data (27 bytes)
 
 **Returns**
 
 ```typescript
 interface BorshFeeRateLimiter {
-  cliffFeeNumerator: BN;
+  cliffFeeNumerator: bigint;
   feeIncrementBps: number;
   maxLimiterDuration: number;
   maxFeeBps: number;
-  referenceAmount: BN;
+  referenceAmount: bigint;
   baseFeeMode: number;
-  padding: number[];
 }
 ```
 
@@ -4375,23 +4630,23 @@ Decodes PodAligned Fee Time Scheduler parameters (from `poolState` account data)
 **Function**
 
 ```typescript
-decodePodAlignedFeeTimeScheduler(data: Buffer): PodAlignedFeeTimeScheduler
+decodePodAlignedFeeTimeScheduler(data: ReadonlyUint8Array): PodAlignedFeeTimeScheduler
 ```
 
 **Parameters**
 
-- `data`: A `Buffer` containing PodAligned fee data (32 bytes)
+- `data`: A `ReadonlyUint8Array` containing PodAligned fee data (32 bytes)
 
 **Returns**
 
 ```typescript
 interface PodAlignedFeeTimeScheduler {
-  cliffFeeNumerator: BN;
-  numberOfPeriod: number;
-  periodFrequency: BN;
-  reductionFactor: BN;
+  cliffFeeNumerator: bigint;
   baseFeeMode: number;
-  padding: number[];
+  padding: ReadonlyUint8Array;
+  numberOfPeriod: number;
+  periodFrequency: bigint;
+  reductionFactor: bigint;
 }
 ```
 
@@ -4399,9 +4654,9 @@ interface PodAlignedFeeTimeScheduler {
 
 ```typescript
 // Decode from poolState account
-const poolState = await program.account.pool.fetch(poolAddress);
+const poolState = await cpAmm.fetchPoolState(poolAddress);
 const decoded = decodePodAlignedFeeTimeScheduler(
-  Buffer.from(poolState.poolFees.baseFee.data),
+  poolState.poolFees.baseFee.baseFeeInfo.data,
 );
 console.log(`Current Fee Config: ${decoded.cliffFeeNumerator.toString()}`);
 ```
@@ -4415,24 +4670,24 @@ Decodes PodAligned Fee Market Cap Scheduler parameters (from `poolState` account
 **Function**
 
 ```typescript
-decodePodAlignedFeeMarketCapScheduler(data: Buffer): PodAlignedFeeMarketCapScheduler
+decodePodAlignedFeeMarketCapScheduler(data: ReadonlyUint8Array): PodAlignedFeeMarketCapScheduler
 ```
 
 **Parameters**
 
-- `data`: A `Buffer` containing PodAligned fee data (32 bytes)
+- `data`: A `ReadonlyUint8Array` containing PodAligned fee data (32 bytes)
 
 **Returns**
 
 ```typescript
 interface PodAlignedFeeMarketCapScheduler {
-  cliffFeeNumerator: BN;
+  cliffFeeNumerator: bigint;
+  baseFeeMode: number;
+  padding: ReadonlyUint8Array;
   numberOfPeriod: number;
   sqrtPriceStepBps: number;
   schedulerExpirationDuration: number;
-  reductionFactor: BN;
-  baseFeeMode: number;
-  padding: number[];
+  reductionFactor: bigint;
 }
 ```
 
@@ -4440,9 +4695,9 @@ interface PodAlignedFeeMarketCapScheduler {
 
 ```typescript
 // Decode from poolState account
-const poolState = await program.account.pool.fetch(poolAddress);
+const poolState = await cpAmm.fetchPoolState(poolAddress);
 const decoded = decodePodAlignedFeeMarketCapScheduler(
-  Buffer.from(poolState.poolFees.baseFee.data),
+  poolState.poolFees.baseFee.baseFeeInfo.data,
 );
 console.log(`Expiration Duration: ${decoded.schedulerExpirationDuration}`);
 ```
@@ -4456,24 +4711,24 @@ Decodes PodAligned Rate Limiter parameters (from `poolState` account data).
 **Function**
 
 ```typescript
-decodePodAlignedFeeRateLimiter(data: Buffer): PodAlignedFeeRateLimiter
+decodePodAlignedFeeRateLimiter(data: ReadonlyUint8Array): PodAlignedFeeRateLimiter
 ```
 
 **Parameters**
 
-- `data`: A `Buffer` containing PodAligned fee data (32 bytes)
+- `data`: A `ReadonlyUint8Array` containing PodAligned fee data (32 bytes)
 
 **Returns**
 
 ```typescript
 interface PodAlignedFeeRateLimiter {
-  cliffFeeNumerator: BN;
+  cliffFeeNumerator: bigint;
+  baseFeeMode: number;
+  padding: ReadonlyUint8Array;
   feeIncrementBps: number;
   maxLimiterDuration: number;
   maxFeeBps: number;
-  referenceAmount: BN;
-  baseFeeMode: number;
-  padding: number[];
+  referenceAmount: bigint;
 }
 ```
 
@@ -4481,9 +4736,9 @@ interface PodAlignedFeeRateLimiter {
 
 ```typescript
 // Decode from poolState account
-const poolState = await program.account.pool.fetch(poolAddress);
+const poolState = await cpAmm.fetchPoolState(poolAddress);
 const decoded = decodePodAlignedFeeRateLimiter(
-  Buffer.from(poolState.poolFees.baseFee.data),
+  poolState.poolFees.baseFee.baseFeeInfo.data,
 );
 console.log(`Reference Amount: ${decoded.referenceAmount.toString()}`);
 ```
@@ -4496,5 +4751,5 @@ When decoding `baseFee.data`, choose the decoder based on **data source** and **
 
 | Data Source               | Format     | Size     | baseFeeMode 0-1                    | baseFeeMode 2                    | baseFeeMode 3-4                         |
 | ------------------------- | ---------- | -------- | ---------------------------------- | -------------------------------- | --------------------------------------- |
-| `EvtInitializePool` event | Borsh      | 30 bytes | `decodeFeeTimeSchedulerParams`     | `decodeFeeRateLimiterParams`     | `decodeFeeMarketCapSchedulerParams`     |
+| `EvtInitializePool` event | Borsh      | 27 bytes | `decodeFeeTimeSchedulerParams`     | `decodeFeeRateLimiterParams`     | `decodeFeeMarketCapSchedulerParams`     |
 | `poolState` account       | PodAligned | 32 bytes | `decodePodAlignedFeeTimeScheduler` | `decodePodAlignedFeeRateLimiter` | `decodePodAlignedFeeMarketCapScheduler` |

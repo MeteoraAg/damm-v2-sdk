@@ -1,76 +1,105 @@
 import {
-  clusterApiUrl,
-  Connection,
-  Keypair,
-  PublicKey,
-  sendAndConfirmTransaction,
-  Transaction,
-} from "@solana/web3.js";
-import { BN } from "@coral-xyz/anchor";
+  address,
+  appendTransactionMessageInstructions,
+  assertIsTransactionWithBlockhashLifetime,
+  createKeyPairSignerFromBytes,
+  createSolanaRpc,
+  createSolanaRpcSubscriptions,
+  createTransactionMessage,
+  generateKeyPairSigner,
+  getSignatureFromTransaction,
+  pipe,
+  sendAndConfirmTransactionFactory,
+  setTransactionMessageFeePayerSigner,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransactionMessageWithSigners,
+  type Address,
+  type Instruction,
+  type TransactionSigner,
+} from "@solana/kit";
 import {
   CollectFeeMode,
   CpAmm,
   derivePositionAddress,
   derivePositionNftAccount,
+  type LiquidityDeltaParams,
 } from "../src";
 import {
-  getMint,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
+  fetchMint,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
 
 (async () => {
   const CONFIG = {
     keypairPath: "~/.config/solana/id.json",
-    rpcUrl: clusterApiUrl("devnet"),
-    pool: new PublicKey("AfSNTGm4nGoQz5ZiDoZRwdYkFZMUr9nudMST8cTQL8Vb"),
+    rpcUrl: "https://api.devnet.solana.com",
+    pool: address("AfSNTGm4nGoQz5ZiDoZRwdYkFZMUr9nudMST8cTQL8Vb"),
     tokenADecimals: 9,
     tokenBDecimals: 9,
     tokenAAmount: 1_000_000,
     tokenBAmount: 1, // SOL
   };
 
-  const wallet = Keypair.fromSecretKey(
+  const wallet = await createKeyPairSignerFromBytes(
     Uint8Array.from(Uint8Array.from(require(CONFIG.keypairPath))),
   );
 
-  const connection = new Connection(CONFIG.rpcUrl);
-  const cpAmm = new CpAmm(connection);
+  const rpc = createSolanaRpc(CONFIG.rpcUrl);
+  const rpcSubscriptions = createSolanaRpcSubscriptions(
+    CONFIG.rpcUrl.replace(/^http/, "ws"),
+  );
+  const sendAndConfirm = sendAndConfirmTransactionFactory({
+    rpc,
+    rpcSubscriptions,
+  });
+
+  async function send(
+    instructions: Instruction[],
+    feePayer: TransactionSigner,
+  ) {
+    const { value: latestBlockhash } = await rpc.getLatestBlockhash().send();
+    const message = pipe(
+      createTransactionMessage({ version: 0 }),
+      (m) => setTransactionMessageFeePayerSigner(feePayer, m),
+      (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+      (m) => appendTransactionMessageInstructions(instructions, m),
+    );
+    const transaction = await signTransactionMessageWithSigners(message);
+    assertIsTransactionWithBlockhashLifetime(transaction);
+    await sendAndConfirm(transaction, { commitment: "confirmed" });
+    return getSignatureFromTransaction(transaction);
+  }
+
+  const cpAmm = new CpAmm(rpc);
 
   const poolState = await cpAmm.fetchPoolState(CONFIG.pool);
-  const tokenAAccountInfo = await connection.getAccountInfo(
-    poolState.tokenAMint,
-  );
+  const tokenAAccountInfo = await rpc
+    .getAccountInfo(poolState.tokenAMint, { encoding: "base64" })
+    .send();
 
-  let tokenAProgram = TOKEN_PROGRAM_ID;
-  let tokenAInfo = null;
-  if (tokenAAccountInfo.owner.equals(TOKEN_2022_PROGRAM_ID)) {
-    tokenAProgram = tokenAAccountInfo.owner;
-    const baseMint = await getMint(
-      connection,
-      poolState.tokenAMint,
-      connection.commitment,
-      tokenAProgram,
-    );
-    const epochInfo = await connection.getEpochInfo();
+  let tokenAProgram: Address = TOKEN_PROGRAM_ADDRESS;
+  let tokenAInfo: LiquidityDeltaParams["tokenAInfo"];
+  if (tokenAAccountInfo.value?.owner === TOKEN_2022_PROGRAM_ADDRESS) {
+    tokenAProgram = tokenAAccountInfo.value.owner;
+    const baseMint = await fetchMint(rpc, poolState.tokenAMint);
+    const epochInfo = await rpc.getEpochInfo().send();
     tokenAInfo = {
       mint: baseMint,
       currentEpoch: epochInfo.epoch,
     };
   }
 
-  const addLidTokenAAmount = new BN(CONFIG.tokenAAmount).mul(
-    new BN(10 ** CONFIG.tokenADecimals),
-  );
-  const addLidTokenBAmount = new BN(CONFIG.tokenBAmount).mul(
-    new BN(10 ** CONFIG.tokenBDecimals),
-  );
+  const addLidTokenAAmount =
+    BigInt(CONFIG.tokenAAmount) * BigInt(10 ** CONFIG.tokenADecimals);
+  const addLidTokenBAmount =
+    BigInt(CONFIG.tokenBAmount) * BigInt(10 ** CONFIG.tokenBDecimals);
 
   // create second position
   console.log("create second position and lock");
 
-  const positionNft = Keypair.generate();
-  const position = derivePositionAddress(positionNft.publicKey);
+  const positionNft = await generateKeyPairSigner();
+  const position = await derivePositionAddress(positionNft.address);
 
   const liquidityDelta = cpAmm.getLiquidityDelta({
     maxAmountTokenA: addLidTokenAAmount,
@@ -82,10 +111,10 @@ import {
     tokenAInfo,
   });
 
-  const createSecondPositionTx = await cpAmm.createPositionAndAddLiquidity({
-    owner: wallet.publicKey,
+  const createSecondPosition = await cpAmm.createPositionAndAddLiquidity({
+    owner: wallet,
     pool: CONFIG.pool,
-    positionNft: positionNft.publicKey,
+    positionNft,
     liquidityDelta,
     maxAmountTokenA: addLidTokenAAmount,
     maxAmountTokenB: addLidTokenBAmount,
@@ -94,38 +123,29 @@ import {
     tokenAMint: poolState.tokenAMint,
     tokenBMint: poolState.tokenBMint,
     tokenAProgram,
-    tokenBProgram: TOKEN_PROGRAM_ID,
+    tokenBProgram: TOKEN_PROGRAM_ADDRESS,
   });
 
-  const permanentLockSecondPositionIx = await cpAmm.permanentLockPosition({
-    owner: wallet.publicKey,
+  const permanentLockSecondPosition = await cpAmm.permanentLockPosition({
+    owner: wallet,
     position,
-    positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+    positionNftAccount: await derivePositionNftAccount(positionNft.address),
     pool: CONFIG.pool,
     unlockedLiquidity: liquidityDelta,
   });
 
   // create second position and permanent lock
-  const transaction = new Transaction();
-  transaction.add(...createSecondPositionTx.instructions);
-  transaction.add(...permanentLockSecondPositionIx.instructions);
-
-  transaction.feePayer = wallet.publicKey;
-  transaction.recentBlockhash = (
-    await connection.getLatestBlockhash()
-  ).blockhash;
-  transaction.sign(...[wallet, positionNft]);
-
-  const signature = await sendAndConfirmTransaction(
-    connection,
-    transaction,
-    [wallet, positionNft],
-    { commitment: "confirmed" },
+  const signature = await send(
+    [
+      ...createSecondPosition.instructions,
+      ...permanentLockSecondPosition.instructions,
+    ],
+    wallet,
   );
 
   console.log({
-    position: derivePositionAddress(positionNft.publicKey).toString(),
-    positionNft: positionNft.publicKey.toString(),
+    position: await derivePositionAddress(positionNft.address),
+    positionNft: positionNft.address,
     signature,
   });
 })();

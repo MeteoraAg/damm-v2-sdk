@@ -1,4 +1,3 @@
-import BN from "bn.js";
 import { BaseFeeMode } from "../../../types";
 import { U16_MAX } from "../../../constants";
 
@@ -18,14 +17,13 @@ import {
  * @returns The base fee numerator by period.
  */
 export function getFeeTimeBaseFeeNumeratorByPeriod(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  period: BN,
-  reductionFactor: BN,
+  period: bigint,
+  reductionFactor: bigint,
   feeTimeSchedulerMode: BaseFeeMode,
-): BN {
-  const periodValue = BN.min(period, new BN(numberOfPeriod));
-  const periodNumber = periodValue.toNumber();
+): bigint {
+  const periodNumber = Math.min(Number(period), numberOfPeriod);
   if (periodNumber > U16_MAX) {
     throw new MathOverflowError();
   }
@@ -64,28 +62,28 @@ export function getFeeTimeBaseFeeNumeratorByPeriod(
  * @returns The base fee numerator.
  */
 export function getFeeTimeBaseFeeNumerator(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  periodFrequency: BN,
-  reductionFactor: BN,
+  periodFrequency: bigint,
+  reductionFactor: bigint,
   feeTimeSchedulerMode: BaseFeeMode,
-  currentPoint: BN,
-  activationPoint: BN,
-): BN {
-  if (periodFrequency.isZero()) {
+  currentPoint: bigint,
+  activationPoint: bigint,
+): bigint {
+  if (periodFrequency === 0n) {
     return cliffFeeNumerator;
   }
 
-  let period: BN;
+  let period: bigint;
 
-  if (currentPoint.lt(activationPoint)) {
-    period = new BN(numberOfPeriod);
+  if (currentPoint < activationPoint) {
+    period = BigInt(numberOfPeriod);
   } else {
-    period = currentPoint.sub(activationPoint).div(periodFrequency);
+    period = (currentPoint - activationPoint) / periodFrequency;
 
     // clamp to maximum period
-    if (period.gt(new BN(numberOfPeriod))) {
-      period = new BN(numberOfPeriod);
+    if (period > BigInt(numberOfPeriod)) {
+      period = BigInt(numberOfPeriod);
     }
   }
 
@@ -108,15 +106,15 @@ export function getFeeTimeBaseFeeNumerator(
  * @returns The min base fee numerator.
  */
 export function getFeeTimeMinBaseFeeNumerator(
-  cliffFeeNumerator: BN,
+  cliffFeeNumerator: bigint,
   numberOfPeriod: number,
-  reductionFactor: BN,
+  reductionFactor: bigint,
   feeTimeSchedulerMode: BaseFeeMode,
-): BN {
+): bigint {
   return getFeeTimeBaseFeeNumeratorByPeriod(
     cliffFeeNumerator,
     numberOfPeriod,
-    new BN(numberOfPeriod),
+    BigInt(numberOfPeriod),
     reductionFactor,
     feeTimeSchedulerMode,
   );

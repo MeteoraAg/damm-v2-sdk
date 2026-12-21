@@ -1,30 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
-import { BN } from "@coral-xyz/anchor";
+import { fileURLToPath } from "node:url";
 import {
-  MINT_SIZE,
-  MintLayout,
-  NATIVE_MINT,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
+  appendTransactionMessageInstructions,
+  createTransactionMessage,
+  generateKeyPairSigner,
+  lamports,
+  pipe,
+  setTransactionMessageComputeUnitLimit,
+  setTransactionMessageFeePayerSigner,
+  setTransactionMessageLifetimeUsingBlockhash,
+  setTransactionMessageLoadedAccountsDataSizeLimit,
+  signTransactionMessageWithSigners,
+  type Instruction,
+  type KeyPairSigner,
+  type TransactionSigner,
+} from "@solana/kit";
 import {
-  ComputeBudgetProgram,
-  Keypair,
-  LAMPORTS_PER_SOL,
-  PublicKey,
-  Signer,
-  Transaction,
-} from "@solana/web3.js";
-import { FailedTransactionMetadata, type TransactionMetadata } from "litesvm";
+  FailedTransactionMetadata,
+  LiteSVM,
+  type TransactionMetadata,
+} from "litesvm";
 import { expect } from "vitest";
+import { CP_AMM_PROGRAM_ADDRESS } from "../../src/generated";
 import { LOCAL_ADMIN_KEYPAIR } from "./admin";
-import { CP_AMM_PROGRAM_ID } from "./constants";
-import { LiteSVM } from "./litesvm";
+import { LAMPORTS_PER_SOL } from "./constants";
+
+const helpersDir = path.dirname(fileURLToPath(import.meta.url));
 
 function programSoPath(): string {
   const soPath =
     process.env.CP_AMM_SO_PATH ??
-    path.resolve(__dirname, "../fixtures/cp_amm.so");
+    path.resolve(helpersDir, "../fixtures/cp_amm.so");
 
   if (!fs.existsSync(soPath)) {
     throw new Error(
@@ -35,86 +42,56 @@ function programSoPath(): string {
   return soPath;
 }
 
-/** Writes the SPL Token native mint, which LiteSVM does not ship. */
-function createNativeMint(svm: LiteSVM) {
-  const data = Buffer.alloc(MINT_SIZE);
-  MintLayout.encode(
-    {
-      mintAuthorityOption: 0,
-      mintAuthority: PublicKey.default,
-      supply: BigInt(0),
-      decimals: 9,
-      isInitialized: true,
-      freezeAuthorityOption: 0,
-      freezeAuthority: PublicKey.default,
-    },
-    data,
-  );
-  svm.setAccount(NATIVE_MINT, {
-    lamports: Number(svm.minimumBalanceForRentExemption(BigInt(MINT_SIZE))),
-    data,
-    owner: TOKEN_PROGRAM_ID,
-    executable: false,
-  });
-}
-
 export function initializeSVM(): LiteSVM {
   const svm = new LiteSVM();
-  svm.addProgramFromFile(CP_AMM_PROGRAM_ID, programSoPath());
-  createNativeMint(svm);
+  svm.addProgramFromFile(CP_AMM_PROGRAM_ADDRESS, programSoPath());
   // The clock starts at timestamp 0, so an unfunded reward (duration end 0) would still count as running.
   const clock = svm.getClock();
-  clock.unixTimestamp = BigInt(1_700_000_000);
+  clock.unixTimestamp = 1_700_000_000n;
   svm.setClock(clock);
-  svm.airdrop(LOCAL_ADMIN_KEYPAIR.publicKey, BigInt(100 * LAMPORTS_PER_SOL));
+  svm.airdrop(LOCAL_ADMIN_KEYPAIR.address, lamports(100n * LAMPORTS_PER_SOL));
   return svm;
 }
 
-export function createAndFundWallet(
+export async function createAndFundWallet(
   svm: LiteSVM,
-  keypair = Keypair.generate(),
-): Keypair {
-  svm.airdrop(keypair.publicKey, BigInt(1000 * LAMPORTS_PER_SOL));
-  return keypair;
+): Promise<KeyPairSigner> {
+  const wallet = await generateKeyPairSigner();
+  svm.airdrop(wallet.address, lamports(1000n * LAMPORTS_PER_SOL));
+  return wallet;
 }
 
 /**
- * Signs and sends `transaction`, with the first signer as fee payer unless one is set.
+ * Sends `instructions` as one v1 transaction, signed by `payer` and by every
+ * signer the instructions carry.
  */
-export function sendTransaction(
+export async function sendTransaction(
   svm: LiteSVM,
-  transaction: Transaction,
-  signers: Signer[],
-): TransactionMetadata {
-  transaction.recentBlockhash = svm.latestBlockhash();
-  if (!transaction.feePayer) {
-    transaction.feePayer = signers[0].publicKey;
-  }
-  transaction.sign(...signers);
-
-  const result = svm.sendTransaction(transaction);
+  instructions: readonly Instruction[],
+  payer: TransactionSigner,
+): Promise<TransactionMetadata> {
+  const message = pipe(
+    createTransactionMessage({ version: 1 }),
+    (m) => setTransactionMessageFeePayerSigner(payer, m),
+    (m) =>
+      setTransactionMessageLifetimeUsingBlockhash(
+        { blockhash: svm.latestBlockhash(), lastValidBlockHeight: 0n },
+        m,
+      ),
+    (m) => setTransactionMessageComputeUnitLimit(1_400_000, m),
+    (m) =>
+      setTransactionMessageLoadedAccountsDataSizeLimit(64 * 1024 * 1024, m),
+    (m) => appendTransactionMessageInstructions(instructions, m),
+  );
+  const result = svm.sendTransaction(
+    await signTransactionMessageWithSigners(message),
+  );
   svm.expireBlockhash();
 
   if (result instanceof FailedTransactionMetadata) {
     throw new Error(result.meta().prettyLogs());
   }
   return result;
-}
-
-/**
- * Appends a 400,000 compute unit limit instruction, then signs and sends `transaction`.
- */
-export function executeTransaction(
-  svm: LiteSVM,
-  transaction: Transaction,
-  signers: Signer[],
-): TransactionMetadata {
-  transaction.add(
-    ComputeBudgetProgram.setComputeUnitLimit({
-      units: 400_000,
-    }),
-  );
-  return sendTransaction(svm, transaction, signers);
 }
 
 /**
@@ -145,8 +122,4 @@ export function advanceTimeBy(svm: LiteSVM, seconds: number) {
   const clock = svm.getClock();
   clock.unixTimestamp += BigInt(seconds);
   svm.setClock(clock);
-}
-
-export function warpSlotBy(svm: LiteSVM, slots: BN) {
-  svm.warpToSlot(svm.getClock().slot + BigInt(slots.toString()));
 }

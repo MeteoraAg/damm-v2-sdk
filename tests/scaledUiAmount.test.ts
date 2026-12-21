@@ -1,94 +1,87 @@
 import { describe, expect, it } from "vitest";
+import { lamports, none, some, type Account } from "@solana/kit";
+import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import {
-  ExtensionType,
-  Mint,
-  SCALED_UI_AMOUNT_CONFIG_SIZE,
-  ScaledUiAmountConfigLayout,
-} from "@solana/spl-token";
-import { PublicKey } from "@solana/web3.js";
-import { BN } from "@coral-xyz/anchor";
+  TOKEN_2022_PROGRAM_ADDRESS,
+  type Extension,
+  type Mint,
+} from "@solana-program/token-2022";
 import Decimal from "decimal.js";
-import {
-  getScaledUiAmountMultiplier,
-  InvalidScaledUiAmountMultiplierError,
-  TokenScale,
-} from "../src";
+import { NATIVE_MINT } from "../src/constants";
+import { InvalidScaledUiAmountMultiplierError } from "../src/errors";
+import { getScaledUiAmountMultiplier, TokenScale } from "../src/helpers";
+
+function mintAccount(
+  decimals: number,
+  extensions: Extension[] | null,
+): Account<Mint> {
+  return {
+    address: NATIVE_MINT,
+    data: {
+      mintAuthority: none(),
+      supply: 0n,
+      decimals,
+      isInitialized: true,
+      freezeAuthority: none(),
+      extensions: extensions ? some(extensions) : none(),
+    },
+    executable: false,
+    lamports: lamports(0n),
+    programAddress: TOKEN_2022_PROGRAM_ADDRESS,
+    space: 0n,
+  };
+}
 
 function mintWithScaledUi(params: {
   multiplier: number;
   newMultiplier: number;
   newMultiplierEffectiveTimestamp: bigint;
-  address?: PublicKey;
-}): Mint {
-  const data = Buffer.alloc(SCALED_UI_AMOUNT_CONFIG_SIZE);
-  ScaledUiAmountConfigLayout.encode(
+}): Account<Mint> {
+  return mintAccount(6, [
     {
-      authority: PublicKey.default,
+      __kind: "ScaledUiAmountConfig",
+      authority: SYSTEM_PROGRAM_ADDRESS,
       multiplier: params.multiplier,
       newMultiplierEffectiveTimestamp: params.newMultiplierEffectiveTimestamp,
       newMultiplier: params.newMultiplier,
     },
-    data,
-  );
-
-  const tlvData = Buffer.alloc(4 + SCALED_UI_AMOUNT_CONFIG_SIZE);
-  tlvData.writeUInt16LE(ExtensionType.ScaledUiAmountConfig, 0);
-  tlvData.writeUInt16LE(SCALED_UI_AMOUNT_CONFIG_SIZE, 2);
-  data.copy(tlvData, 4);
-
-  return {
-    address: params.address ?? PublicKey.unique(),
-    mintAuthority: null,
-    supply: BigInt(0),
-    decimals: 6,
-    isInitialized: true,
-    freezeAuthority: null,
-    tlvData,
-  };
+  ]);
 }
 
-function plainMint(): Mint {
-  return {
-    address: PublicKey.unique(),
-    mintAuthority: null,
-    supply: BigInt(0),
-    decimals: 9,
-    isInitialized: true,
-    freezeAuthority: null,
-    tlvData: Buffer.alloc(0),
-  };
+function plainMint(): Account<Mint> {
+  return mintAccount(9, null);
 }
 
 describe("getScaledUiAmountMultiplier", () => {
   it("returns 1 when the mint has no ScaledUiAmount extension", () => {
-    expect(getScaledUiAmountMultiplier(plainMint(), 0).toNumber()).toBe(1);
+    expect(getScaledUiAmountMultiplier(plainMint(), 0n).toNumber()).toBe(1);
   });
 
   it("uses the current multiplier before the scheduled switch", () => {
     const mint = mintWithScaledUi({
       multiplier: 1,
       newMultiplier: 5,
-      newMultiplierEffectiveTimestamp: BigInt(1000),
+      newMultiplierEffectiveTimestamp: 1000n,
     });
-    expect(getScaledUiAmountMultiplier(mint, 999).toNumber()).toBe(1);
+    expect(getScaledUiAmountMultiplier(mint, 999n).toNumber()).toBe(1);
   });
 
   it("uses the new multiplier once the switch is effective", () => {
     const mint = mintWithScaledUi({
       multiplier: 1,
       newMultiplier: 5,
-      newMultiplierEffectiveTimestamp: BigInt(1000),
+      newMultiplierEffectiveTimestamp: 1000n,
     });
-    expect(getScaledUiAmountMultiplier(mint, 1_000).toNumber()).toBe(5);
+    expect(getScaledUiAmountMultiplier(mint, 1_000n).toNumber()).toBe(5);
   });
 
   it("throws when the effective multiplier is not finite or not positive", () => {
     const mint = mintWithScaledUi({
       multiplier: 0,
       newMultiplier: 0,
-      newMultiplierEffectiveTimestamp: BigInt(0),
+      newMultiplierEffectiveTimestamp: 0n,
     });
-    expect(() => getScaledUiAmountMultiplier(mint, 0)).toThrow(
+    expect(() => getScaledUiAmountMultiplier(mint, 0n)).toThrow(
       InvalidScaledUiAmountMultiplierError,
     );
   });
@@ -101,7 +94,7 @@ describe("TokenScale", () => {
     expect(scale.unscalePrice(new Decimal(10)).toNumber()).toBe(10);
     expect(scale.scalePriceString("1.5")).toBe("1.5");
     expect(scale.unscalePriceString("1.5")).toBe("1.5");
-    expect(scale.scaleAmount(new BN(100), true).toString()).toBe("100");
+    expect(scale.scaleAmount(100n, true).toString()).toBe("100");
     expect(scale.unscaleAmount(new Decimal(100), false).toString()).toBe("100");
   });
 
@@ -120,10 +113,10 @@ describe("TokenScale", () => {
     const base = mintWithScaledUi({
       multiplier: 5,
       newMultiplier: 5,
-      newMultiplierEffectiveTimestamp: BigInt(0),
+      newMultiplierEffectiveTimestamp: 0n,
     });
     const quote = plainMint();
-    const scale = TokenScale.fromMints(base, quote, 0);
+    const scale = TokenScale.fromMints(base, quote, 0n);
     expect(scale.baseMultiplier.toNumber()).toBe(5);
     expect(scale.quoteMultiplier.toNumber()).toBe(1);
     expect(scale.priceFactor.toString()).toBe("0.2");

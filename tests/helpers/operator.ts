@@ -1,8 +1,15 @@
-import { BN, Program } from "@coral-xyz/anchor";
-import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
-import { deriveOperatorAddress } from "../../src";
-import type { CpAmm as CpAmmTypes } from "../../src/idl/cp_amm";
-import type { LiteSVM } from "./litesvm";
+import {
+  getProgramDerivedAddress,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import type { LiteSVM } from "litesvm";
+import {
+  CP_AMM_PROGRAM_ADDRESS,
+  getCreateDynamicConfigInstruction,
+  getCreateOperatorAccountInstruction,
+} from "../../src/generated";
+import { deriveConfigAddress, deriveOperatorAddress } from "../../src/pda";
 import { sendTransaction } from "./svm";
 
 export enum OperatorPermission {
@@ -20,37 +27,74 @@ export enum OperatorPermission {
   FixPool = 11,
 }
 
-export function encodePermissions(permissions: OperatorPermission[]): BN {
-  return permissions.reduce((acc, perm) => {
-    return acc.or(new BN(1).shln(perm));
-  }, new BN(0));
+export function encodePermissions(permissions: OperatorPermission[]): bigint {
+  return permissions.reduce((acc, perm) => acc | (1n << BigInt(perm)), 0n);
 }
 
 export type CreateOperatorParams = {
-  admin: Keypair;
-  whitelistAddress: PublicKey;
-  permission: BN;
+  admin: KeyPairSigner;
+  whitelistAddress: Address;
+  permission: bigint;
 };
+
+async function deriveEventAuthority(): Promise<Address> {
+  const [address] = await getProgramDerivedAddress({
+    programAddress: CP_AMM_PROGRAM_ADDRESS,
+    seeds: ["__event_authority"],
+  });
+  return address;
+}
 
 export async function createOperator(
   svm: LiteSVM,
-  program: Program<CpAmmTypes>,
   params: CreateOperatorParams,
-): Promise<PublicKey> {
+): Promise<Address> {
   const { admin, whitelistAddress, permission } = params;
-  const operator = deriveOperatorAddress(whitelistAddress);
+  const operator = await deriveOperatorAddress(whitelistAddress);
 
-  const transaction = await program.methods
-    .createOperatorAccount(permission)
-    .accountsPartial({
-      operator,
-      whitelistedAddress: whitelistAddress,
-      signer: admin.publicKey,
-      payer: admin.publicKey,
-      systemProgram: SystemProgram.programId,
-    })
-    .transaction();
-
-  sendTransaction(svm, transaction, [admin]);
+  await sendTransaction(
+    svm,
+    [
+      getCreateOperatorAccountInstruction({
+        operator,
+        whitelistedAddress: whitelistAddress,
+        signer: admin,
+        payer: admin,
+        permission,
+      }),
+    ],
+    admin,
+  );
   return operator;
+}
+
+export async function createDynamicConfig(
+  svm: LiteSVM,
+  admin: KeyPairSigner,
+  index: bigint,
+  poolCreatorAuthority: Address,
+): Promise<Address> {
+  const [config, operator, eventAuthority] = await Promise.all([
+    deriveConfigAddress(index),
+    deriveOperatorAddress(admin.address),
+    deriveEventAuthority(),
+  ]);
+
+  await sendTransaction(
+    svm,
+    [
+      getCreateDynamicConfigInstruction({
+        config,
+        operator,
+        signer: admin,
+        payer: admin,
+        eventAuthority,
+        program: CP_AMM_PROGRAM_ADDRESS,
+        index,
+        configParameters: { poolCreatorAuthority, permission: 0n },
+      }),
+    ],
+    admin,
+  );
+  return config;
 }

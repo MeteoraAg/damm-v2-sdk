@@ -1,6 +1,10 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import {
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -16,12 +20,10 @@ import {
 import {
   createAndFundWallet,
   createOperator,
-  createSvmConnection,
+  createSvmRpc,
   DECIMALS,
   encodePermissions,
-  executeTransaction,
   initializeSVM,
-  LiteSVM,
   LOCAL_ADMIN_KEYPAIR,
   OperatorPermission,
   sendTransaction,
@@ -30,30 +32,30 @@ import {
 
 describe("Operator reward", () => {
   let svm: LiteSVM;
-  let payer: Keypair;
-  let creator: Keypair;
-  let operator: Keypair;
-  let tokenAMint: PublicKey;
-  let tokenBMint: PublicKey;
-  let rewardMint: PublicKey;
+  let payer: KeyPairSigner;
+  let creator: KeyPairSigner;
+  let operator: KeyPairSigner;
+  let tokenAMint: Address;
+  let tokenBMint: Address;
+  let rewardMint: Address;
   let ammInstance: CpAmm;
 
   beforeEach(async () => {
     svm = initializeSVM();
-    const root = createAndFundWallet(svm);
-    const prepareContext = setupTestContext(svm, root, false);
+    const root = await createAndFundWallet(svm);
+    const prepareContext = await setupTestContext(svm, root, false);
 
     creator = prepareContext.poolCreator;
     payer = prepareContext.payer;
     tokenAMint = prepareContext.tokenAMint;
     tokenBMint = prepareContext.tokenBMint;
     rewardMint = prepareContext.rewardMint;
-    ammInstance = new CpAmm(createSvmConnection(svm));
-    operator = createAndFundWallet(svm);
+    ammInstance = new CpAmm(createSvmRpc(svm));
+    operator = await createAndFundWallet(svm);
 
-    await createOperator(svm, ammInstance._program, {
+    await createOperator(svm, {
       admin: LOCAL_ADMIN_KEYPAIR,
-      whitelistAddress: operator.publicKey,
+      whitelistAddress: operator.address,
       permission: encodePermissions([
         OperatorPermission.InitializeReward,
         OperatorPermission.UpdateRewardDuration,
@@ -74,52 +76,48 @@ describe("Operator reward", () => {
     const rewardIndex = 1;
 
     const initializeReward = await ammInstance.initializeReward({
-      rewardDuration: new BN(24 * 60 * 60),
+      rewardDuration: BigInt(24 * 60 * 60),
       rewardIndex,
       rewardMint,
       pool,
-      funder: payer.publicKey,
-      payer: payer.publicKey,
-      creator: operator.publicKey,
-      rewardMintProgram: TOKEN_PROGRAM_ID,
+      funder: payer.address,
+      payer,
+      creator: operator,
+      rewardMintProgram: TOKEN_PROGRAM_ADDRESS,
     });
-    sendTransaction(svm, initializeReward, [payer, operator]);
+    await sendTransaction(svm, initializeReward.instructions, payer);
 
-    const newDuration = new BN(2 * 24 * 60 * 60);
+    const newDuration = BigInt(2 * 24 * 60 * 60);
     const updateRewardDuration = await ammInstance.updateRewardDuration({
       pool,
-      signer: operator.publicKey,
+      signer: operator,
       rewardIndex,
       newDuration,
     });
-    sendTransaction(svm, updateRewardDuration, [operator]);
+    await sendTransaction(svm, updateRewardDuration.instructions, operator);
 
     const updateRewardFunder = await ammInstance.updateRewardFunder({
       pool,
-      signer: operator.publicKey,
+      signer: operator,
       rewardIndex,
-      newFunder: operator.publicKey,
+      newFunder: operator.address,
     });
-    sendTransaction(svm, updateRewardFunder, [operator]);
+    await sendTransaction(svm, updateRewardFunder.instructions, operator);
 
     const poolState = await ammInstance.fetchPoolState(pool);
-    expect(
-      poolState.rewardInfos[rewardIndex].rewardDuration.eq(newDuration),
-    ).toBe(true);
-    expect(poolState.rewardInfos[rewardIndex].funder).toEqual(
-      operator.publicKey,
-    );
+    expect(poolState.rewardInfos[rewardIndex].rewardDuration).toBe(newDuration);
+    expect(poolState.rewardInfos[rewardIndex].funder).toBe(operator.address);
   });
 });
 
 async function createPool(
   svm: LiteSVM,
   ammInstance: CpAmm,
-  payer: Keypair,
-  creator: Keypair,
-  tokenAMint: PublicKey,
-  tokenBMint: PublicKey,
-): Promise<{ pool: PublicKey; position: PublicKey }> {
+  payer: KeyPairSigner,
+  creator: KeyPairSigner,
+  tokenAMint: Address,
+  tokenBMint: Address,
+): Promise<{ pool: Address; position: Address }> {
   const baseFee = getBaseFeeParams({
     baseFeeMode: BaseFeeMode.FeeTimeSchedulerExponential,
     feeTimeSchedulerParam: {
@@ -137,10 +135,10 @@ async function createPool(
     dynamicFee: null,
   };
 
-  const positionNft = Keypair.generate();
+  const positionNft = await generateKeyPairSigner();
 
-  const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-  const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+  const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+  const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
   const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
     ammInstance.preparePoolCreationParams({
       tokenAAmount,
@@ -151,13 +149,13 @@ async function createPool(
     });
 
   const params: InitializeCustomizeablePoolParams = {
-    payer: payer.publicKey,
-    creator: creator.publicKey,
-    positionNft: positionNft.publicKey,
+    payer,
+    creator: creator.address,
+    positionNft,
     tokenAMint,
     tokenBMint,
-    tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-    tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+    tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+    tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
     sqrtMinPrice: MIN_SQRT_PRICE,
     sqrtMaxPrice: MAX_SQRT_PRICE,
     liquidityDelta: initPoolLiquidityDelta,
@@ -167,16 +165,14 @@ async function createPool(
     activationType: 1, // 0 slot, 1 timestamp
     collectFeeMode: CollectFeeMode.BothToken,
     activationPoint: null,
-    tokenAProgram: TOKEN_PROGRAM_ID,
-    tokenBProgram: TOKEN_PROGRAM_ID,
+    tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+    tokenBProgram: TOKEN_PROGRAM_ADDRESS,
   };
 
-  const {
-    tx: transaction,
-    pool,
-    position,
-  } = await ammInstance.createCustomPool(params);
-  executeTransaction(svm, transaction, [payer, positionNft]);
+  const { instructions, pool, position } =
+    await ammInstance.createCustomPool(params);
+
+  await sendTransaction(svm, instructions, payer);
 
   return { pool, position };
 }

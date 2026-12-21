@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { NATIVE_MINT, NATIVE_MINT_2022 } from "@solana/spl-token";
-import { Keypair } from "@solana/web3.js";
+import { address, generateKeyPairSigner } from "@solana/kit";
+import { NATIVE_MINT } from "../src/constants";
+import { UnsupportedNativeMintToken2022Error } from "../src/errors";
 import {
-  ConfigPermission,
   isConfigPermissionAllow,
-  UnsupportedNativeMintToken2022Error,
   validateNotNativeMintToken2022,
   validateTokenMints,
-} from "../src";
-import BN from "bn.js";
+} from "../src/helpers";
+import { ConfigPermission } from "../src/types";
+
+const NATIVE_MINT_2022 = address(
+  "9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP",
+);
 
 describe("ConfigPermission", () => {
   it("isConfigPermissionAllow matches Config::is_permission_allow", () => {
-    const none = new BN(0);
-    const bypass = new BN(1).shln(
-      ConfigPermission.CreatePoolWithoutMintValidation,
-    );
+    const none = 0n;
+    const bypass =
+      1n << BigInt(ConfigPermission.CreatePoolWithoutMintValidation);
 
     expect(
       isConfigPermissionAllow(
@@ -40,8 +42,8 @@ describe("Token-2022 native mint", () => {
     expect(() => validateNotNativeMintToken2022(NATIVE_MINT)).not.toThrow();
   });
 
-  it("validateTokenMints rejects NATIVE_MINT_2022 on either side", () => {
-    const otherMint = Keypair.generate().publicKey;
+  it("validateTokenMints rejects NATIVE_MINT_2022 on either side", async () => {
+    const { address: otherMint } = await generateKeyPairSigner();
 
     expect(() => validateTokenMints(NATIVE_MINT_2022, otherMint)).toThrow(
       UnsupportedNativeMintToken2022Error,

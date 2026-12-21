@@ -1,6 +1,4 @@
-import { BN } from "@coral-xyz/anchor";
 import { VestingState } from "../types";
-import { min } from "bn.js";
 
 /**
  * Checks if a vesting schedule is ready for full release
@@ -10,15 +8,15 @@ import { min } from "bn.js";
  */
 export function isVestingComplete(
   vestingData: VestingState,
-  currentPoint: BN,
+  currentPoint: bigint,
 ): boolean {
   const cliffPoint = vestingData.innerVesting.cliffPoint;
   const periodFrequency = vestingData.innerVesting.periodFrequency;
   const numberOfPeriods = vestingData.innerVesting.numberOfPeriod;
 
-  const endPoint = cliffPoint.add(periodFrequency.muln(numberOfPeriods));
+  const endPoint = cliffPoint + periodFrequency * BigInt(numberOfPeriods);
 
-  return currentPoint.gte(endPoint);
+  return currentPoint >= endPoint;
 }
 
 /**
@@ -26,11 +24,11 @@ export function isVestingComplete(
  * @param vestingData The vesting account data
  * @returns The total locked liquidity amount
  */
-export function getTotalLockedLiquidity(vestingData: VestingState): BN {
-  return vestingData.innerVesting.cliffUnlockLiquidity.add(
-    vestingData.innerVesting.liquidityPerPeriod.mul(
-      new BN(vestingData.innerVesting.numberOfPeriod),
-    ),
+export function getTotalLockedLiquidity(vestingData: VestingState): bigint {
+  return (
+    vestingData.innerVesting.cliffUnlockLiquidity +
+    vestingData.innerVesting.liquidityPerPeriod *
+      BigInt(vestingData.innerVesting.numberOfPeriod)
   );
 }
 
@@ -43,8 +41,8 @@ export function getTotalLockedLiquidity(vestingData: VestingState): BN {
  */
 export function getAvailableVestingLiquidity(
   vestingData: VestingState,
-  currentPoint: BN,
-): BN {
+  currentPoint: bigint,
+): bigint {
   const {
     cliffPoint,
     periodFrequency,
@@ -54,25 +52,26 @@ export function getAvailableVestingLiquidity(
     totalReleasedLiquidity,
   } = vestingData.innerVesting;
 
-  if (currentPoint.lt(cliffPoint)) {
-    return new BN(0);
+  if (currentPoint < cliffPoint) {
+    return 0n;
   }
 
-  if (periodFrequency.isZero() || liquidityPerPeriod.isZero()) {
-    return cliffUnlockLiquidity.sub(totalReleasedLiquidity);
+  if (periodFrequency === 0n || liquidityPerPeriod === 0n) {
+    return cliffUnlockLiquidity - totalReleasedLiquidity;
   }
 
-  let passedPeriod = new BN(currentPoint).sub(cliffPoint).div(periodFrequency);
+  let passedPeriod = (currentPoint - cliffPoint) / periodFrequency;
 
-  passedPeriod = min(passedPeriod, new BN(numberOfPeriod));
+  passedPeriod =
+    passedPeriod < BigInt(numberOfPeriod)
+      ? passedPeriod
+      : BigInt(numberOfPeriod);
 
   // total unlocked liquidity: cliff + (periods * per_period)
-  const unlockedLiquidity = cliffUnlockLiquidity.add(
-    passedPeriod.mul(liquidityPerPeriod),
-  );
-  const availableReleasingLiquidity = unlockedLiquidity.sub(
-    totalReleasedLiquidity,
-  );
+  const unlockedLiquidity =
+    cliffUnlockLiquidity + passedPeriod * liquidityPerPeriod;
+  const availableReleasingLiquidity =
+    unlockedLiquidity - totalReleasedLiquidity;
 
   return availableReleasingLiquidity;
 }

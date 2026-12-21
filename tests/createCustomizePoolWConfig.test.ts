@@ -1,16 +1,20 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
 import {
-  ExtensionType,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
-
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import {
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, it } from "vitest";
 import {
   BaseFeeMode,
   CollectFeeMode,
   CpAmm,
   getBaseFeeParams,
+  InitializeCustomizeablePoolWithDynamicConfigParams,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   PoolFeesParams,
@@ -19,17 +23,18 @@ import {
   createAndFundWallet,
   createDynamicConfig,
   createOperator,
-  createSvmConnection,
+  createSvmRpc,
   DECIMALS,
   encodePermissions,
-  executeTransaction,
+  FEE_BASIS_POINT,
   initializeSVM,
-  LiteSVM,
   LOCAL_ADMIN_KEYPAIR,
+  MAX_FEE,
   OperatorPermission,
+  sendTransaction,
   setupTestContext,
+  type Token2022MintExtension,
 } from "./helpers";
-import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
   {
@@ -49,36 +54,35 @@ describe("Initialize customizable pool with dynamic config", () => {
     "SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let creator: Keypair;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let creator: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
-      let config: PublicKey;
+      let config: Address;
 
       beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const prepareContext = setupTestContext(svm, root, false);
+        const root = await createAndFundWallet(svm);
+        const prepareContext = await setupTestContext(svm, root, false);
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        ammInstance = new CpAmm(createSvmConnection(svm));
+        ammInstance = new CpAmm(createSvmRpc(svm));
 
-        await createOperator(svm, ammInstance._program, {
+        await createOperator(svm, {
           admin: LOCAL_ADMIN_KEYPAIR,
-          whitelistAddress: LOCAL_ADMIN_KEYPAIR.publicKey,
+          whitelistAddress: LOCAL_ADMIN_KEYPAIR.address,
           permission: encodePermissions([OperatorPermission.CreateConfigKey]),
         });
 
         config = await createDynamicConfig(
           svm,
-          ammInstance._program,
           LOCAL_ADMIN_KEYPAIR,
-          new BN(1),
-          creator.publicKey,
+          1n,
+          creator.address,
         );
       });
 
@@ -100,10 +104,10 @@ describe("Initialize customizable pool with dynamic config", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -113,16 +117,16 @@ describe("Initialize customizable pool with dynamic config", () => {
             collectFeeMode,
           });
 
-        const params: any = {
-          payer: payer.publicKey,
-          creator: creator.publicKey,
-          positionNft: positionNft.publicKey,
+        const params: InitializeCustomizeablePoolWithDynamicConfigParams = {
+          payer,
+          creator: creator.address,
+          positionNft,
           config,
-          poolCreatorAuthority: creator.publicKey,
+          poolCreatorAuthority: creator,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -132,13 +136,14 @@ describe("Initialize customizable pool with dynamic config", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
-        const { tx: transaction } =
+        const { instructions } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        executeTransaction(svm, transaction, [payer, positionNft, creator]);
+
+        await sendTransaction(svm, instructions, payer);
       });
 
       it("Initialize customizeable pool with FeeMarketCapSchedulerLinear", async () => {
@@ -160,10 +165,10 @@ describe("Initialize customizable pool with dynamic config", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -173,16 +178,16 @@ describe("Initialize customizable pool with dynamic config", () => {
             collectFeeMode,
           });
 
-        const params: any = {
-          payer: payer.publicKey,
-          creator: creator.publicKey,
-          positionNft: positionNft.publicKey,
+        const params: InitializeCustomizeablePoolWithDynamicConfigParams = {
+          payer,
+          creator: creator.address,
+          positionNft,
           config,
-          poolCreatorAuthority: creator.publicKey,
+          poolCreatorAuthority: creator,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -192,13 +197,14 @@ describe("Initialize customizable pool with dynamic config", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
-        const { tx: transaction } =
+        const { instructions } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        executeTransaction(svm, transaction, [payer, positionNft, creator]);
+
+        await sendTransaction(svm, instructions, payer);
       });
 
       it("Initialize customizeable pool with FeeMarketCapSchedulerExponential", async () => {
@@ -220,10 +226,10 @@ describe("Initialize customizable pool with dynamic config", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -233,16 +239,16 @@ describe("Initialize customizable pool with dynamic config", () => {
             collectFeeMode,
           });
 
-        const params: any = {
-          payer: payer.publicKey,
-          creator: creator.publicKey,
-          positionNft: positionNft.publicKey,
+        const params: InitializeCustomizeablePoolWithDynamicConfigParams = {
+          payer,
+          creator: creator.address,
+          positionNft,
           config,
-          poolCreatorAuthority: creator.publicKey,
+          poolCreatorAuthority: creator,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -252,13 +258,14 @@ describe("Initialize customizable pool with dynamic config", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
-        const { tx: transaction } =
+        const { instructions } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        executeTransaction(svm, transaction, [payer, positionNft, creator]);
+
+        await sendTransaction(svm, instructions, payer);
       });
     },
   );
@@ -267,38 +274,48 @@ describe("Initialize customizable pool with dynamic config", () => {
     "Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let creator: Keypair;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let creator: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
-      let config: PublicKey;
+      let config: Address;
 
       beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = setupTestContext(svm, root, true, extensions);
+        const root = await createAndFundWallet(svm);
+        const extensions: Token2022MintExtension[] = [
+          {
+            type: "TransferFeeConfig",
+            transferFeeBasisPoints: FEE_BASIS_POINT,
+            maximumFee: MAX_FEE,
+          },
+        ];
+        const prepareContext = await setupTestContext(
+          svm,
+          root,
+          true,
+          extensions,
+        );
 
         creator = prepareContext.poolCreator;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
 
-        ammInstance = new CpAmm(createSvmConnection(svm));
+        ammInstance = new CpAmm(createSvmRpc(svm));
 
-        await createOperator(svm, ammInstance._program, {
+        await createOperator(svm, {
           admin: LOCAL_ADMIN_KEYPAIR,
-          whitelistAddress: LOCAL_ADMIN_KEYPAIR.publicKey,
+          whitelistAddress: LOCAL_ADMIN_KEYPAIR.address,
           permission: encodePermissions([OperatorPermission.CreateConfigKey]),
         });
 
         config = await createDynamicConfig(
           svm,
-          ammInstance._program,
           LOCAL_ADMIN_KEYPAIR,
-          new BN(2),
-          creator.publicKey,
+          2n,
+          creator.address,
         );
       });
 
@@ -320,10 +337,10 @@ describe("Initialize customizable pool with dynamic config", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -333,16 +350,16 @@ describe("Initialize customizable pool with dynamic config", () => {
             collectFeeMode,
           });
 
-        const params: any = {
-          payer: payer.publicKey,
-          creator: creator.publicKey,
-          positionNft: positionNft.publicKey,
+        const params: InitializeCustomizeablePoolWithDynamicConfigParams = {
+          payer,
+          creator: creator.address,
+          positionNft,
           config,
-          poolCreatorAuthority: creator.publicKey,
+          poolCreatorAuthority: creator,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -352,13 +369,14 @@ describe("Initialize customizable pool with dynamic config", () => {
           activationType: 1, // 0 slot, 1 timestamp
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_2022_PROGRAM_ID,
-          tokenBProgram: TOKEN_2022_PROGRAM_ID,
+          tokenAProgram: TOKEN_2022_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_2022_PROGRAM_ADDRESS,
         };
 
-        const { tx: transaction } =
+        const { instructions } =
           await ammInstance.createCustomPoolWithDynamicConfig(params);
-        executeTransaction(svm, transaction, [payer, positionNft, creator]);
+
+        await sendTransaction(svm, instructions, payer);
       });
     },
   );

@@ -1,11 +1,14 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
-import BN from "bn.js";
 import {
-  ExtensionType,
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
-
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import {
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { beforeEach, describe, it } from "vitest";
 import {
   AddLiquidityParams,
   BaseFeeMode,
@@ -20,20 +23,20 @@ import {
   PoolFeesParams,
   Swap2Params,
   SwapMode,
+  U64_MAX,
 } from "../src";
 import {
   createAndFundWallet,
-  createSvmConnection,
+  createSvmRpc,
   DECIMALS,
-  executeTransaction,
+  FEE_BASIS_POINT,
   getPool,
-  getPosition,
   initializeSVM,
-  LiteSVM,
+  MAX_FEE,
+  sendTransaction,
   setupTestContext,
-  U64_MAX,
+  type Token2022MintExtension,
 } from "./helpers";
-import { beforeEach, describe, it } from "vitest";
 
 const poolModes = [
   {
@@ -53,22 +56,20 @@ describe("Swap2", () => {
     "Swap2 with SPL-Token ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let creator: PublicKey;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
 
       beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const prepareContext = setupTestContext(svm, root, false);
+        const root = await createAndFundWallet(svm);
+        const prepareContext = await setupTestContext(svm, root, false);
 
-        creator = prepareContext.poolCreator.publicKey;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        ammInstance = new CpAmm(createSvmConnection(svm));
+        ammInstance = new CpAmm(createSvmRpc(svm));
       });
 
       it("Swap2 ExactIn", async () => {
@@ -89,10 +90,10 @@ describe("Swap2", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -103,13 +104,13 @@ describe("Swap2", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: payer.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: payer.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -119,22 +120,18 @@ describe("Swap2", () => {
           activationType: 1,
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
-        const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+        const poolState = getPool(svm, pool);
+        const { liquidityDelta } = ammInstance.getDepositQuote({
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -146,15 +143,17 @@ describe("Swap2", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: payer.publicKey,
+          owner: payer,
           position,
           pool,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -162,12 +161,11 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         };
-        const addLiquidityTx =
-          await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [payer]);
+        const addLiquidity = await ammInstance.addLiquidity(addLiquidityParams);
+        await sendTransaction(svm, addLiquidity.instructions, payer);
 
         const swap2Params: Swap2Params = {
-          payer: payer.publicKey,
+          payer,
           pool,
           inputTokenMint: poolState.tokenAMint,
           outputTokenMint: poolState.tokenBMint,
@@ -179,11 +177,11 @@ describe("Swap2", () => {
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
           swapMode: SwapMode.ExactIn,
-          amountIn: new BN(100 * 10 ** DECIMALS),
-          minimumAmountOut: new BN(0),
+          amountIn: BigInt(100 * 10 ** DECIMALS),
+          minimumAmountOut: 0n,
         };
-        const swap2Tx = await ammInstance.swap2(swap2Params);
-        executeTransaction(svm, swap2Tx, [payer]);
+        const swap2 = await ammInstance.swap2(swap2Params);
+        await sendTransaction(svm, swap2.instructions, payer);
       });
 
       it("Swap2 ExactOut", async () => {
@@ -204,10 +202,10 @@ describe("Swap2", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -218,13 +216,13 @@ describe("Swap2", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: payer.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: payer.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -234,22 +232,18 @@ describe("Swap2", () => {
           activationType: 1,
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
-        const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+        const poolState = getPool(svm, pool);
+        const { liquidityDelta } = ammInstance.getDepositQuote({
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -261,15 +255,17 @@ describe("Swap2", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: payer.publicKey,
+          owner: payer,
           position,
           pool,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -277,12 +273,11 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         };
-        const addLiquidityTx =
-          await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [payer]);
+        const addLiquidity = await ammInstance.addLiquidity(addLiquidityParams);
+        await sendTransaction(svm, addLiquidity.instructions, payer);
 
         const swap2Params: Swap2Params = {
-          payer: payer.publicKey,
+          payer,
           pool,
           inputTokenMint: poolState.tokenAMint,
           outputTokenMint: poolState.tokenBMint,
@@ -294,11 +289,11 @@ describe("Swap2", () => {
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
           swapMode: SwapMode.ExactOut,
-          amountOut: new BN(50 * 10 ** DECIMALS),
-          maximumAmountIn: new BN(500 * 10 ** DECIMALS),
+          amountOut: BigInt(50 * 10 ** DECIMALS),
+          maximumAmountIn: BigInt(500 * 10 ** DECIMALS),
         };
-        const swap2Tx = await ammInstance.swap2(swap2Params);
-        executeTransaction(svm, swap2Tx, [payer]);
+        const swap2 = await ammInstance.swap2(swap2Params);
+        await sendTransaction(svm, swap2.instructions, payer);
       });
 
       it("Swap2 PartialFill", async () => {
@@ -319,10 +314,10 @@ describe("Swap2", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -333,13 +328,13 @@ describe("Swap2", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: payer.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: payer.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -349,22 +344,18 @@ describe("Swap2", () => {
           activationType: 1,
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_PROGRAM_ID,
-          tokenBProgram: TOKEN_PROGRAM_ID,
+          tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
-        const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+        const poolState = getPool(svm, pool);
+        const { liquidityDelta } = ammInstance.getDepositQuote({
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -376,15 +367,17 @@ describe("Swap2", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: payer.publicKey,
+          owner: payer,
           position,
           pool,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -392,12 +385,11 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         };
-        const addLiquidityTx =
-          await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [payer]);
+        const addLiquidity = await ammInstance.addLiquidity(addLiquidityParams);
+        await sendTransaction(svm, addLiquidity.instructions, payer);
 
         const swap2Params: Swap2Params = {
-          payer: payer.publicKey,
+          payer,
           pool,
           inputTokenMint: poolState.tokenAMint,
           outputTokenMint: poolState.tokenBMint,
@@ -409,11 +401,11 @@ describe("Swap2", () => {
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
           swapMode: SwapMode.PartialFill,
-          amountIn: new BN(100 * 10 ** DECIMALS),
-          minimumAmountOut: new BN(0),
+          amountIn: BigInt(100 * 10 ** DECIMALS),
+          minimumAmountOut: 0n,
         };
-        const swap2Tx = await ammInstance.swap2(swap2Params);
-        executeTransaction(svm, swap2Tx, [payer]);
+        const swap2 = await ammInstance.swap2(swap2Params);
+        await sendTransaction(svm, swap2.instructions, payer);
       });
     },
   );
@@ -422,23 +414,33 @@ describe("Swap2", () => {
     "Swap2 with Token 2022 ($label)",
     ({ collectFeeMode, compoundingFeeBps }) => {
       let svm: LiteSVM;
-      let payer: Keypair;
-      let creator: PublicKey;
-      let tokenX: PublicKey;
-      let tokenY: PublicKey;
+      let payer: KeyPairSigner;
+      let tokenX: Address;
+      let tokenY: Address;
       let ammInstance: CpAmm;
 
       beforeEach(async () => {
         svm = initializeSVM();
-        const root = createAndFundWallet(svm);
-        const extensions = [ExtensionType.TransferFeeConfig];
-        const prepareContext = setupTestContext(svm, root, true, extensions);
+        const root = await createAndFundWallet(svm);
+        const extensions: Token2022MintExtension[] = [
+          {
+            type: "TransferFeeConfig",
+            transferFeeBasisPoints: FEE_BASIS_POINT,
+            maximumFee: MAX_FEE,
+          },
+        ];
+        const prepareContext = await setupTestContext(
+          svm,
+          root,
+          true,
+          extensions,
+        );
 
-        creator = prepareContext.poolCreator.publicKey;
         payer = prepareContext.payer;
         tokenX = prepareContext.tokenAMint;
         tokenY = prepareContext.tokenBMint;
-        ammInstance = new CpAmm(createSvmConnection(svm));
+
+        ammInstance = new CpAmm(createSvmRpc(svm));
       });
 
       it("Swap2 ExactIn", async () => {
@@ -459,10 +461,10 @@ describe("Swap2", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -473,13 +475,13 @@ describe("Swap2", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: payer.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: payer.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -489,22 +491,18 @@ describe("Swap2", () => {
           activationType: 1,
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_2022_PROGRAM_ID,
-          tokenBProgram: TOKEN_2022_PROGRAM_ID,
+          tokenAProgram: TOKEN_2022_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_2022_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
-        const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+        const poolState = getPool(svm, pool);
+        const { liquidityDelta } = ammInstance.getDepositQuote({
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -516,15 +514,17 @@ describe("Swap2", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: payer.publicKey,
+          owner: payer,
           position,
           pool,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -532,12 +532,11 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         };
-        const addLiquidityTx =
-          await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [payer]);
+        const addLiquidity = await ammInstance.addLiquidity(addLiquidityParams);
+        await sendTransaction(svm, addLiquidity.instructions, payer);
 
         const swap2Params: Swap2Params = {
-          payer: payer.publicKey,
+          payer,
           pool,
           inputTokenMint: poolState.tokenAMint,
           outputTokenMint: poolState.tokenBMint,
@@ -549,11 +548,11 @@ describe("Swap2", () => {
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
           swapMode: SwapMode.ExactIn,
-          amountIn: new BN(100 * 10 ** DECIMALS),
-          minimumAmountOut: new BN(0),
+          amountIn: BigInt(100 * 10 ** DECIMALS),
+          minimumAmountOut: 0n,
         };
-        const swap2Tx = await ammInstance.swap2(swap2Params);
-        executeTransaction(svm, swap2Tx, [payer]);
+        const swap2 = await ammInstance.swap2(swap2Params);
+        await sendTransaction(svm, swap2.instructions, payer);
       });
 
       it("Swap2 ExactOut", async () => {
@@ -574,10 +573,10 @@ describe("Swap2", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -588,13 +587,13 @@ describe("Swap2", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: payer.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: payer.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -604,22 +603,18 @@ describe("Swap2", () => {
           activationType: 1,
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_2022_PROGRAM_ID,
-          tokenBProgram: TOKEN_2022_PROGRAM_ID,
+          tokenAProgram: TOKEN_2022_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_2022_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
-        const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+        const poolState = getPool(svm, pool);
+        const { liquidityDelta } = ammInstance.getDepositQuote({
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -631,15 +626,17 @@ describe("Swap2", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: payer.publicKey,
+          owner: payer,
           position,
           pool,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -647,12 +644,11 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         };
-        const addLiquidityTx =
-          await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [payer]);
+        const addLiquidity = await ammInstance.addLiquidity(addLiquidityParams);
+        await sendTransaction(svm, addLiquidity.instructions, payer);
 
         const swap2Params: Swap2Params = {
-          payer: payer.publicKey,
+          payer,
           pool,
           inputTokenMint: poolState.tokenAMint,
           outputTokenMint: poolState.tokenBMint,
@@ -664,11 +660,11 @@ describe("Swap2", () => {
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
           swapMode: SwapMode.ExactOut,
-          amountOut: new BN(50 * 10 ** DECIMALS),
-          maximumAmountIn: new BN(500 * 10 ** DECIMALS),
+          amountOut: BigInt(50 * 10 ** DECIMALS),
+          maximumAmountIn: BigInt(500 * 10 ** DECIMALS),
         };
-        const swap2Tx = await ammInstance.swap2(swap2Params);
-        executeTransaction(svm, swap2Tx, [payer]);
+        const swap2 = await ammInstance.swap2(swap2Params);
+        await sendTransaction(svm, swap2.instructions, payer);
       });
 
       it("Swap2 PartialFill", async () => {
@@ -689,10 +685,10 @@ describe("Swap2", () => {
           dynamicFee: null,
         };
 
-        const positionNft = Keypair.generate();
+        const positionNft = await generateKeyPairSigner();
 
-        const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-        const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+        const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+        const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
         const { liquidityDelta: initPoolLiquidityDelta, initSqrtPrice } =
           ammInstance.preparePoolCreationParams({
             tokenAAmount,
@@ -703,13 +699,13 @@ describe("Swap2", () => {
           });
 
         const params: InitializeCustomizeablePoolParams = {
-          payer: payer.publicKey,
-          creator: payer.publicKey,
-          positionNft: positionNft.publicKey,
+          payer,
+          creator: payer.address,
+          positionNft,
           tokenAMint: tokenX,
           tokenBMint: tokenY,
-          tokenAAmount: new BN(1000 * 10 ** DECIMALS),
-          tokenBAmount: new BN(1000 * 10 ** DECIMALS),
+          tokenAAmount: BigInt(1000 * 10 ** DECIMALS),
+          tokenBAmount: BigInt(1000 * 10 ** DECIMALS),
           sqrtMinPrice: MIN_SQRT_PRICE,
           sqrtMaxPrice: MAX_SQRT_PRICE,
           liquidityDelta: initPoolLiquidityDelta,
@@ -719,22 +715,18 @@ describe("Swap2", () => {
           activationType: 1,
           collectFeeMode,
           activationPoint: null,
-          tokenAProgram: TOKEN_2022_PROGRAM_ID,
-          tokenBProgram: TOKEN_2022_PROGRAM_ID,
+          tokenAProgram: TOKEN_2022_PROGRAM_ADDRESS,
+          tokenBProgram: TOKEN_2022_PROGRAM_ADDRESS,
         };
 
-        const {
-          tx: transaction,
-          pool,
-          position,
-        } = await ammInstance.createCustomPool(params);
+        const { instructions, pool, position } =
+          await ammInstance.createCustomPool(params);
 
-        executeTransaction(svm, transaction, [payer, positionNft]);
+        await sendTransaction(svm, instructions, payer);
 
-        const poolState = getPool(svm, ammInstance._program, pool);
-        const positionState = getPosition(svm, ammInstance._program, position);
-        const { liquidityDelta } = await ammInstance.getDepositQuote({
-          inAmount: new BN(1000 * 10 ** DECIMALS),
+        const poolState = getPool(svm, pool);
+        const { liquidityDelta } = ammInstance.getDepositQuote({
+          inAmount: BigInt(1000 * 10 ** DECIMALS),
           isTokenA: true,
           sqrtPrice: poolState.sqrtPrice,
           minSqrtPrice: poolState.sqrtMinPrice,
@@ -746,15 +738,17 @@ describe("Swap2", () => {
         });
 
         const addLiquidityParams: AddLiquidityParams = {
-          owner: payer.publicKey,
+          owner: payer,
           position,
           pool,
-          positionNftAccount: derivePositionNftAccount(positionNft.publicKey),
+          positionNftAccount: await derivePositionNftAccount(
+            positionNft.address,
+          ),
           liquidityDelta,
-          maxAmountTokenA: new BN(1000 * 10 ** DECIMALS),
-          maxAmountTokenB: new BN(1000 * 10 ** DECIMALS),
-          tokenAAmountThreshold: new BN(U64_MAX),
-          tokenBAmountThreshold: new BN(U64_MAX),
+          maxAmountTokenA: BigInt(1000 * 10 ** DECIMALS),
+          maxAmountTokenB: BigInt(1000 * 10 ** DECIMALS),
+          tokenAAmountThreshold: U64_MAX,
+          tokenBAmountThreshold: U64_MAX,
           tokenAMint: poolState.tokenAMint,
           tokenBMint: poolState.tokenBMint,
           tokenAVault: poolState.tokenAVault,
@@ -762,12 +756,11 @@ describe("Swap2", () => {
           tokenAProgram: getTokenProgram(poolState.tokenAFlag),
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
         };
-        const addLiquidityTx =
-          await ammInstance.addLiquidity(addLiquidityParams);
-        executeTransaction(svm, addLiquidityTx, [payer]);
+        const addLiquidity = await ammInstance.addLiquidity(addLiquidityParams);
+        await sendTransaction(svm, addLiquidity.instructions, payer);
 
         const swap2Params: Swap2Params = {
-          payer: payer.publicKey,
+          payer,
           pool,
           inputTokenMint: poolState.tokenAMint,
           outputTokenMint: poolState.tokenBMint,
@@ -779,11 +772,11 @@ describe("Swap2", () => {
           tokenBProgram: getTokenProgram(poolState.tokenBFlag),
           referralTokenAccount: null,
           swapMode: SwapMode.PartialFill,
-          amountIn: new BN(100 * 10 ** DECIMALS),
-          minimumAmountOut: new BN(0),
+          amountIn: BigInt(100 * 10 ** DECIMALS),
+          minimumAmountOut: 0n,
         };
-        const swap2Tx = await ammInstance.swap2(swap2Params);
-        executeTransaction(svm, swap2Tx, [payer]);
+        const swap2 = await ammInstance.swap2(swap2Params);
+        await sendTransaction(svm, swap2.instructions, payer);
       });
     },
   );

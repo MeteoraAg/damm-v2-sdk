@@ -1,4 +1,3 @@
-import { BN } from "@coral-xyz/anchor";
 import {
   BASIS_POINT_MAX,
   FEE_DENOMINATOR,
@@ -10,12 +9,12 @@ import {
   SCALE_OFFSET,
   U128_MAX,
 } from "../constants";
+import type { PoolFeesStruct } from "../generated";
 import { mulDiv, pow } from "./utilsMath";
 import {
   CollectFeeMode,
   FeeMode,
   FeeOnAmountResult,
-  PoolFeesStruct,
   Rounding,
   SplitFees,
   TradeDirection,
@@ -37,11 +36,11 @@ import {
  * @param feeDenominator - The fee denominator
  * @returns The numerator
  */
-export function toNumerator(bps: BN, feeDenominator: BN): BN {
+export function toNumerator(bps: bigint, feeDenominator: bigint): bigint {
   const numerator = mulDiv(
     bps,
     feeDenominator,
-    new BN(BASIS_POINT_MAX),
+    BigInt(BASIS_POINT_MAX),
     Rounding.Down,
   );
   return numerator;
@@ -55,24 +54,25 @@ export function toNumerator(bps: BN, feeDenominator: BN): BN {
  * @returns The fee in a period
  */
 export function getFeeInPeriod(
-  cliffFeeNumerator: BN,
-  reductionFactor: BN,
+  cliffFeeNumerator: bigint,
+  reductionFactor: bigint,
   passedPeriod: number,
-): BN {
-  if (reductionFactor.isZero()) {
+): bigint {
+  if (reductionFactor === 0n) {
     return cliffFeeNumerator;
   }
 
   // Make bin_step into Q64x64, and divided by BASIS_POINT_MAX. If bin_step = 1, we get 0.0001 in Q64x64
-  const bps = reductionFactor.shln(SCALE_OFFSET).div(new BN(BASIS_POINT_MAX));
-  const base = ONE_Q64.sub(bps);
-  const result = pow(base, new BN(passedPeriod));
+  const bps =
+    (reductionFactor << BigInt(SCALE_OFFSET)) / BigInt(BASIS_POINT_MAX);
+  const base = ONE_Q64 - bps;
+  const result = pow(base, BigInt(passedPeriod));
 
-  if (result.gt(U128_MAX)) {
+  if (result > U128_MAX) {
     throw new MathOverflowError();
   }
 
-  const fee = result.mul(cliffFeeNumerator).shrn(SCALE_OFFSET);
+  const fee = (result * cliffFeeNumerator) >> BigInt(SCALE_OFFSET);
 
   return fee;
 }
@@ -149,22 +149,24 @@ export function getFeeMode(
  */
 export function getTotalFeeNumerator(
   poolFees: PoolFeesStruct,
-  baseFeeNumerator: BN,
-  maxFeeNumerator: BN,
-): BN {
-  let dynamicFeeNumerator = new BN(0);
+  baseFeeNumerator: bigint,
+  maxFeeNumerator: bigint,
+): bigint {
+  let dynamicFeeNumerator = 0n;
 
   if (poolFees.dynamicFee.initialized !== 0) {
     dynamicFeeNumerator = getDynamicFeeNumerator(
       poolFees.dynamicFee.volatilityAccumulator,
-      new BN(poolFees.dynamicFee.binStep),
-      new BN(poolFees.dynamicFee.variableFeeControl),
+      BigInt(poolFees.dynamicFee.binStep),
+      BigInt(poolFees.dynamicFee.variableFeeControl),
     );
   }
 
-  const totalFeeNumerator = dynamicFeeNumerator.add(baseFeeNumerator);
+  const totalFeeNumerator = dynamicFeeNumerator + baseFeeNumerator;
 
-  return BN.min(totalFeeNumerator, maxFeeNumerator);
+  return totalFeeNumerator < maxFeeNumerator
+    ? totalFeeNumerator
+    : maxFeeNumerator;
 }
 
 /**
@@ -178,11 +180,11 @@ export function getTotalFeeNumerator(
  */
 export function getTotalTradingFeeNumerator(
   poolFees: PoolFeesStruct,
-  currentPoint: BN,
-  activationPoint: BN,
-  maxFeeNumerator: BN,
-  sqrtPrice: BN,
-): BN {
+  currentPoint: bigint,
+  activationPoint: bigint,
+  maxFeeNumerator: bigint,
+  sqrtPrice: bigint,
+): bigint {
   const baseFeeHandler = getBaseFeeHandlerFromPodAlignedData(
     poolFees.baseFee.baseFeeInfo.data,
   );
@@ -208,55 +210,55 @@ export function getTotalTradingFeeNumerator(
  */
 export function splitFees(
   poolFees: PoolFeesStruct,
-  feeAmount: BN,
+  feeAmount: bigint,
   hasReferral: boolean,
 ): SplitFees {
   // protocol_fee = fee_amount * protocol_fee_percent / 100 (rounded down)
   let protocolFee = mulDiv(
     feeAmount,
-    new BN(poolFees.protocolFeePercent),
-    new BN(100),
+    BigInt(poolFees.protocolFeePercent),
+    100n,
     Rounding.Down,
   );
 
   // trading_fee = fee_amount - protocol_fee
-  let tradingFee = feeAmount.sub(protocolFee);
+  let tradingFee = feeAmount - protocolFee;
 
   // compounding/claiming split from claiming_fee
-  const compoundingFeeBps = new BN(poolFees.compoundingFeeBps);
+  const compoundingFeeBps = BigInt(poolFees.compoundingFeeBps);
 
-  let compoundingFee: BN;
-  let claimingFee: BN;
-  if (compoundingFeeBps.gt(new BN(0))) {
+  let compoundingFee: bigint;
+  let claimingFee: bigint;
+  if (compoundingFeeBps > 0n) {
     // compounding_fee = trading_fee * compounding_fee_bps / MAX_BASIS_POINT (rounded down)
     compoundingFee = mulDiv(
       tradingFee,
       compoundingFeeBps,
-      new BN(BASIS_POINT_MAX),
+      BigInt(BASIS_POINT_MAX),
       Rounding.Down,
     );
     // claiming_fee = trading_fee - compounding_fee
-    claimingFee = tradingFee.sub(compoundingFee);
+    claimingFee = tradingFee - compoundingFee;
   } else {
-    compoundingFee = new BN(0);
+    compoundingFee = 0n;
     claimingFee = tradingFee;
   }
 
   // referral_fee = protocol_fee * referral_fee_percent / 100 (rounded down)
-  let referralFee: BN;
+  let referralFee: bigint;
   if (hasReferral) {
     referralFee = mulDiv(
       protocolFee,
-      new BN(poolFees.referralFeePercent),
-      new BN(100),
+      BigInt(poolFees.referralFeePercent),
+      100n,
       Rounding.Down,
     );
   } else {
-    referralFee = new BN(0);
+    referralFee = 0n;
   }
 
   // protocol_fee = protocol_fee - referral_fee
-  protocolFee = protocolFee.sub(referralFee);
+  protocolFee = protocolFee - referralFee;
 
   return {
     claimingFee,
@@ -276,8 +278,8 @@ export function splitFees(
  */
 export function getFeeOnAmount(
   poolFees: PoolFeesStruct,
-  amount: BN,
-  tradeFeeNumerator: BN,
+  amount: bigint,
+  tradeFeeNumerator: bigint,
   hasReferral: boolean,
 ): FeeOnAmountResult {
   const { excludedFeeAmount, tradingFee } = getExcludedFeeAmount(
@@ -303,16 +305,16 @@ export function getFeeOnAmount(
  * @returns Tuple of [excluded_fee_amount, trading_fee]
  */
 export function getExcludedFeeAmount(
-  tradeFeeNumerator: BN,
-  includedFeeAmount: BN,
-): { excludedFeeAmount: BN; tradingFee: BN } {
+  tradeFeeNumerator: bigint,
+  includedFeeAmount: bigint,
+): { excludedFeeAmount: bigint; tradingFee: bigint } {
   const tradingFee = mulDiv(
     includedFeeAmount,
     tradeFeeNumerator,
-    new BN(FEE_DENOMINATOR),
+    BigInt(FEE_DENOMINATOR),
     Rounding.Up,
   );
-  const excludedFeeAmount = includedFeeAmount.sub(tradingFee);
+  const excludedFeeAmount = includedFeeAmount - tradingFee;
 
   return { excludedFeeAmount, tradingFee };
 }
@@ -324,22 +326,22 @@ export function getExcludedFeeAmount(
  * @returns Tuple of [included_fee_amount, fee_amount]
  */
 export function getIncludedFeeAmount(
-  tradeFeeNumerator: BN,
-  excludedFeeAmount: BN,
-): { includedFeeAmount: BN; feeAmount: BN } {
-  const denominator = new BN(FEE_DENOMINATOR).sub(tradeFeeNumerator);
-  if (denominator.isZero() || denominator.isNeg()) {
+  tradeFeeNumerator: bigint,
+  excludedFeeAmount: bigint,
+): { includedFeeAmount: bigint; feeAmount: bigint } {
+  const denominator = BigInt(FEE_DENOMINATOR) - tradeFeeNumerator;
+  if (denominator === 0n || denominator < 0n) {
     throw new InvalidFeeError("Fee denominator must be positive and non-zero");
   }
 
   const includedFeeAmount = mulDiv(
     excludedFeeAmount,
-    new BN(FEE_DENOMINATOR),
+    BigInt(FEE_DENOMINATOR),
     denominator,
     Rounding.Up,
   );
 
-  const feeAmount = includedFeeAmount.sub(excludedFeeAmount);
+  const feeAmount = includedFeeAmount - excludedFeeAmount;
 
   return { includedFeeAmount, feeAmount };
 }
@@ -349,12 +351,12 @@ export function getIncludedFeeAmount(
  * @param feeVersion - The fee version
  * @returns The max fee numerator
  */
-export function getMaxFeeNumerator(feeVersion: number): BN {
+export function getMaxFeeNumerator(feeVersion: number): bigint {
   switch (feeVersion) {
     case 0:
-      return new BN(MAX_FEE_NUMERATOR_V0);
+      return BigInt(MAX_FEE_NUMERATOR_V0);
     case 1:
-      return new BN(MAX_FEE_NUMERATOR_V1);
+      return BigInt(MAX_FEE_NUMERATOR_V1);
     default:
       throw new InvalidPoolVersionError();
   }

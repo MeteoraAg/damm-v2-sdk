@@ -1,6 +1,6 @@
 {
 	"name": "@meteora-ag/cp-amm-sdk",
-	"version": "1.6.0",
+	"version": "2.0.0",
 	"packageManager": "pnpm@10.33.1",
 	"description": "SDK for DAMM v2",
 	"main": "./dist/index.js",
@@ -23,13 +23,16 @@
 		"build": "tsup",
 		"clean": "rm -rf dist && rm -rf node_modules",
 		"start": "npm run build -- --watch",
+		"generate": "node codama.mjs",
 		"test": "vitest run",
 		"check-types": "tsc --noEmit"
 	},
 	"devDependencies": {
+		"@codama/nodes-from-anchor": "^1.5.6",
+		"@codama/renderers-js": "^2.9.1",
 		"@solana/kit": "^8.6.0",
-		"@types/invariant": "^2.2.35",
 		"@types/node": "^26.5.1",
+		"codama": "^1.11.0",
 		"litesvm": "1.6.1",
 		"prettier": "^3.7.4",
 		"ts-node": "^10.9.2",
@@ -39,13 +42,12 @@
 		"vitest": "^4.1.11"
 	},
 	"dependencies": {
-		"@coral-xyz/anchor": "^0.31.0",
-		"@solana/spl-token": "^0.4.8",
-		"@solana/web3.js": "^1.95.3",
-		"@types/bn.js": "^5.1.0",
-		"bn.js": "^5.2.2",
+		"@solana-program/system": "^0.16.0",
+		"@solana-program/token-2022": "^0.20.2",
 		"chain": "^0.4.0",
-		"decimal.js": "^10.4.2",
-		"invariant": "^2.2.4"
+		"decimal.js": "^10.4.2"
+	},
+	"peerDependencies": {
+		"@solana/kit": "^8.6.0"
 	}
 }

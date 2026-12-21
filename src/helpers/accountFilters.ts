@@ -1,4 +1,4 @@
-import { GetProgramAccountsFilter, PublicKey } from "@solana/web3.js";
+import type { Address, GetProgramAccountsMemcmpFilter } from "@solana/kit";
 
 /**
  * Filters for the position by pool
@@ -6,12 +6,13 @@ import { GetProgramAccountsFilter, PublicKey } from "@solana/web3.js";
  * @returns The filter for the position by pool
  */
 export const positionByPoolFilter = (
-  pool: PublicKey,
-): GetProgramAccountsFilter => {
+  pool: Address,
+): GetProgramAccountsMemcmpFilter => {
   return {
     memcmp: {
-      bytes: pool.toBase58(),
-      offset: 8,
+      bytes: pool,
+      encoding: "base58",
+      offset: 8n,
     },
   };
 };
@@ -22,12 +23,13 @@ export const positionByPoolFilter = (
  * @returns The filter for the vesting by position
  */
 export const vestingByPositionFilter = (
-  position: PublicKey,
-): GetProgramAccountsFilter => {
+  position: Address,
+): GetProgramAccountsMemcmpFilter => {
   return {
     memcmp: {
-      bytes: position.toBase58(),
-      offset: 8,
+      bytes: position,
+      encoding: "base58",
+      offset: 8n,
     },
   };
 };
@@ -36,18 +38,17 @@ export const vestingByPositionFilter = (
  * Create a memcmp filter for offset-based filtering
  * @param value - The value to filter by
  * @param offset - The offset where the value field is located in the account data
- * @returns A GetProgramAccountsFilter array with the value filter
+ * @returns A GetProgramAccountsMemcmpFilter array with the value filter
  */
 export function offsetBasedFilter(
-  value: PublicKey | string,
+  value: Address,
   offset: number,
-): GetProgramAccountsFilter[] {
-  const valueKey = typeof value === "string" ? new PublicKey(value) : value;
+): GetProgramAccountsMemcmpFilter[] {
   return [
     {
       memcmp: {
-        offset,
-        bytes: valueKey.toBase58(),
+        offset: BigInt(offset),
+        bytes: value,
         encoding: "base58",
       },
     },

@@ -1,166 +1,95 @@
-import { BN } from "@coral-xyz/anchor";
-import { ExtensionType } from "@solana/spl-token";
 import {
-  Keypair,
-  LAMPORTS_PER_SOL,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-} from "@solana/web3.js";
-import { DECIMALS } from "./constants";
-import type { LiteSVM } from "./litesvm";
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { getTransferSolInstruction } from "@solana-program/system";
+import {
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
+import { DECIMALS, LAMPORTS_PER_SOL } from "./constants";
 import { createAndFundWallet, sendTransaction } from "./svm";
-import { createToken, createToken2022, mintTo, mintToToken2022 } from "./token";
+import {
+  createToken,
+  createToken2022Mint,
+  mintTo,
+  type Token2022MintExtension,
+} from "./token";
 
-export function transferSol(
+export async function transferSol(
   svm: LiteSVM,
-  from: Keypair,
-  to: PublicKey,
-  amount: BN,
+  from: KeyPairSigner,
+  to: Address,
+  amount: bigint,
 ) {
-  const systemTransferIx = SystemProgram.transfer({
-    fromPubkey: from.publicKey,
-    toPubkey: to,
-    lamports: BigInt(amount.toString()),
-  });
-
-  sendTransaction(svm, new Transaction().add(systemTransferIx), [from]);
+  await sendTransaction(
+    svm,
+    [getTransferSolInstruction({ source: from, destination: to, amount })],
+    from,
+  );
 }
 
-export function createUsersAndFund(
+export async function createUsersAndFund(
   svm: LiteSVM,
-  payer: Keypair,
-  user?: Keypair,
-): Keypair {
-  if (!user) {
-    user = Keypair.generate();
+  payer: KeyPairSigner,
+  user?: KeyPairSigner,
+): Promise<KeyPairSigner> {
+  const funded = user ?? (await generateKeyPairSigner());
+  await transferSol(svm, payer, funded.address, LAMPORTS_PER_SOL);
+  return funded;
+}
+
+export async function setupTestContext(
+  svm: LiteSVM,
+  rootKeypair: KeyPairSigner,
+  token2022: boolean,
+  extensions: Token2022MintExtension[] = [],
+) {
+  const admin = await createAndFundWallet(svm);
+  const payer = await createAndFundWallet(svm);
+  const poolCreator = await createAndFundWallet(svm);
+  const user = await createAndFundWallet(svm);
+  const funder = await createAndFundWallet(svm);
+  const operator = await createAndFundWallet(svm);
+
+  const rawAmount = 100_000_000n * 10n ** BigInt(DECIMALS);
+  const tokenProgram = token2022
+    ? TOKEN_2022_PROGRAM_ADDRESS
+    : TOKEN_PROGRAM_ADDRESS;
+  const createMint = () =>
+    token2022
+      ? createToken2022Mint(svm, rootKeypair, extensions)
+      : createToken(svm, rootKeypair);
+
+  const tokenAMint = await createMint();
+  const tokenBMint = await createMint();
+  const rewardMint = await createMint();
+
+  for (const mint of [tokenAMint, tokenBMint]) {
+    for (const recipient of [payer, user, poolCreator]) {
+      await mintTo(
+        svm,
+        rootKeypair,
+        mint,
+        rootKeypair,
+        recipient.address,
+        rawAmount,
+        tokenProgram,
+      );
+    }
   }
 
-  transferSol(svm, payer, user.publicKey, new BN(LAMPORTS_PER_SOL));
-
-  return user;
-}
-
-export function setupTestContext(
-  svm: LiteSVM,
-  rootKeypair: Keypair,
-  token2022: boolean,
-  extensions?: ExtensionType[],
-) {
-  const [admin, payer, poolCreator, user, funder, operator] = Array.from(
-    { length: 6 },
-    () => createAndFundWallet(svm),
-  );
-
-  const rawAmount = 100_000_000 * 10 ** DECIMALS; // 1 millions
-
-  const tokenAMintKeypair = Keypair.generate();
-  const tokenBMintKeypair = Keypair.generate();
-  const rewardMintKeypair = Keypair.generate();
-
-  if (token2022) {
-    createToken2022(svm, rootKeypair, tokenAMintKeypair, extensions);
-    createToken2022(svm, rootKeypair, tokenBMintKeypair, extensions);
-    createToken2022(svm, rootKeypair, rewardMintKeypair, extensions);
-
-    for (const publicKey of [
-      payer.publicKey,
-      user.publicKey,
-      poolCreator.publicKey,
-    ]) {
-      mintToToken2022(
-        svm,
-        rootKeypair,
-        rootKeypair,
-        tokenAMintKeypair.publicKey,
-        publicKey,
-        BigInt(rawAmount),
-      );
-    }
-
-    for (const publicKey of [
-      payer.publicKey,
-      user.publicKey,
-      poolCreator.publicKey,
-    ]) {
-      mintToToken2022(
-        svm,
-        rootKeypair,
-        rootKeypair,
-        tokenBMintKeypair.publicKey,
-        publicKey,
-        BigInt(rawAmount),
-      );
-    }
-
-    mintToToken2022(
+  for (const recipient of [funder, user]) {
+    await mintTo(
       svm,
       rootKeypair,
+      rewardMint,
       rootKeypair,
-      rewardMintKeypair.publicKey,
-      funder.publicKey,
-      BigInt(rawAmount),
-    );
-
-    mintToToken2022(
-      svm,
-      rootKeypair,
-      rootKeypair,
-      rewardMintKeypair.publicKey,
-      user.publicKey,
-      BigInt(rawAmount),
-    );
-  } else {
-    createToken(svm, rootKeypair, tokenAMintKeypair, rootKeypair.publicKey);
-    createToken(svm, rootKeypair, tokenBMintKeypair, rootKeypair.publicKey);
-    createToken(svm, rootKeypair, rewardMintKeypair, rootKeypair.publicKey);
-
-    for (const publicKey of [
-      payer.publicKey,
-      user.publicKey,
-      poolCreator.publicKey,
-    ]) {
-      mintTo(
-        svm,
-        rootKeypair,
-        tokenAMintKeypair.publicKey,
-        rootKeypair,
-        publicKey,
-        BigInt(rawAmount),
-      );
-    }
-
-    for (const publicKey of [
-      payer.publicKey,
-      user.publicKey,
-      poolCreator.publicKey,
-    ]) {
-      mintTo(
-        svm,
-        rootKeypair,
-        tokenBMintKeypair.publicKey,
-        rootKeypair,
-        publicKey,
-        BigInt(rawAmount),
-      );
-    }
-
-    mintTo(
-      svm,
-      rootKeypair,
-      rewardMintKeypair.publicKey,
-      rootKeypair,
-      funder.publicKey,
-      BigInt(rawAmount),
-    );
-
-    mintTo(
-      svm,
-      rootKeypair,
-      rewardMintKeypair.publicKey,
-      rootKeypair,
-      user.publicKey,
-      BigInt(rawAmount),
+      recipient.address,
+      rawAmount,
+      tokenProgram,
     );
   }
 
@@ -168,9 +97,9 @@ export function setupTestContext(
     admin,
     payer,
     poolCreator,
-    tokenAMint: tokenAMintKeypair.publicKey,
-    tokenBMint: tokenBMintKeypair.publicKey,
-    rewardMint: rewardMintKeypair.publicKey,
+    tokenAMint,
+    tokenBMint,
+    rewardMint,
     funder,
     user,
     operator,

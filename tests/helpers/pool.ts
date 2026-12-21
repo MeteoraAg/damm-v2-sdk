@@ -1,23 +1,23 @@
-import { BN, Program } from "@coral-xyz/anchor";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import {
+  generateKeyPairSigner,
+  type Address,
+  type KeyPairSigner,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import type { LiteSVM } from "litesvm";
 import {
   ActivationType,
   BaseFeeMode,
   CollectFeeMode,
   CpAmm,
-  deriveConfigAddress,
-  deriveOperatorAddress,
   getBaseFeeParams,
   InitializeCustomizeablePoolParams,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   PoolFeesParams,
 } from "../../src";
-import type { CpAmm as CpAmmTypes } from "../../src/idl/cp_amm";
 import { DECIMALS } from "./constants";
-import type { LiteSVM } from "./litesvm";
-import { executeTransaction, sendTransaction } from "./svm";
+import { sendTransaction } from "./svm";
 
 /**
  * Creates a customizable pool with a single full-range position for use in tests.
@@ -26,12 +26,12 @@ import { executeTransaction, sendTransaction } from "./svm";
 export async function createPool(
   svm: LiteSVM,
   ammInstance: CpAmm,
-  payer: Keypair,
-  creator: Keypair,
-  tokenAMint: PublicKey,
-  tokenBMint: PublicKey,
+  payer: KeyPairSigner,
+  creator: KeyPairSigner,
+  tokenAMint: Address,
+  tokenBMint: Address,
   collectFeeMode: CollectFeeMode = CollectFeeMode.BothToken,
-): Promise<{ pool: PublicKey; position: PublicKey; positionNft: PublicKey }> {
+): Promise<{ pool: Address; position: Address; positionNft: Address }> {
   const baseFee = getBaseFeeParams({
     baseFeeMode: BaseFeeMode.FeeTimeSchedulerLinear,
     feeTimeSchedulerParam: {
@@ -49,9 +49,9 @@ export async function createPool(
     dynamicFee: null,
   };
 
-  const positionNft = Keypair.generate();
-  const tokenAAmount = new BN(1000 * 10 ** DECIMALS);
-  const tokenBAmount = new BN(1000 * 10 ** DECIMALS);
+  const positionNft = await generateKeyPairSigner();
+  const tokenAAmount = BigInt(1000 * 10 ** DECIMALS);
+  const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
   const { liquidityDelta, initSqrtPrice } =
     ammInstance.preparePoolCreationParams({
       tokenAAmount,
@@ -62,9 +62,9 @@ export async function createPool(
     });
 
   const params: InitializeCustomizeablePoolParams = {
-    payer: payer.publicKey,
-    creator: creator.publicKey,
-    positionNft: positionNft.publicKey,
+    payer,
+    creator: creator.address,
+    positionNft,
     tokenAMint,
     tokenBMint,
     tokenAAmount,
@@ -78,36 +78,12 @@ export async function createPool(
     activationType: ActivationType.Timestamp,
     collectFeeMode,
     activationPoint: null,
-    tokenAProgram: TOKEN_PROGRAM_ID,
-    tokenBProgram: TOKEN_PROGRAM_ID,
+    tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+    tokenBProgram: TOKEN_PROGRAM_ADDRESS,
   };
 
-  const { tx, pool, position } = await ammInstance.createCustomPool(params);
-  executeTransaction(svm, tx, [payer, positionNft]);
-  return { pool, position, positionNft: positionNft.publicKey };
-}
-
-export async function createDynamicConfig(
-  svm: LiteSVM,
-  program: Program<CpAmmTypes>,
-  admin: Keypair,
-  index: BN,
-  poolCreatorAuthority: PublicKey,
-): Promise<PublicKey> {
-  const config = deriveConfigAddress(index);
-  const transaction = await program.methods
-    .createDynamicConfig(index, {
-      poolCreatorAuthority,
-      permission: new BN(0),
-    })
-    .accountsPartial({
-      config,
-      operator: deriveOperatorAddress(admin.publicKey),
-      signer: admin.publicKey,
-      payer: admin.publicKey,
-    })
-    .transaction();
-
-  sendTransaction(svm, transaction, [admin]);
-  return config;
+  const { instructions, pool, position } =
+    await ammInstance.createCustomPool(params);
+  await sendTransaction(svm, instructions, payer);
+  return { pool, position, positionNft: positionNft.address };
 }

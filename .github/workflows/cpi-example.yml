@@ -51,6 +51,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: examples/cpi
+          # Solana versions can share a rustc version, and Cargo would then reuse the other's build.
+          key: solana-${{ env.SOLANA_VERSION }}
 
       - name: Solana cache
         id: solana
@@ -59,7 +61,7 @@ jobs:
           path: |
             ~/.cache/solana
             ~/solana-release
-          key: solana-${{ runner.os }}-${{ env.SOLANA_VERSION }}
+          key: solana-${{ runner.os }}-${{ env.SOLANA_VERSION }}-${{ env.SOLANA_SHA256 }}
 
       - name: Install Solana CLI
         if: steps.solana.outputs.cache-hit != 'true'

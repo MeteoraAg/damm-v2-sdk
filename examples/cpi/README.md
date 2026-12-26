@@ -12,7 +12,7 @@ An [Anchor](https://www.anchor-lang.com) program that calls DAMM v2. `declare_pr
 | [`close_position`](./src/instructions/close_position.rs) | `close_position` | The treasury PDA |
 | [`withdraw`](./src/instructions/withdraw.rs) | `transfer_checked` of the token program | The treasury PDA |
 
-The treasury is a PDA of the authority's address. It owns the position NFT and two token accounts. To fund it, send tokens to those accounts. Fees and removed liquidity come back to them, and `withdraw` sends them to the authority.
+The treasury is a PDA of the authority's address. It owns the position NFT and two token accounts. To fund it, send tokens to those accounts. Fees and removed liquidity come back to them, and `withdraw` sends them to the authority. It sends no memo, so the authority's token account must not require one.
 
 ## Build and Test
 

@@ -1,17 +1,28 @@
-use anchor_lang::{prelude::*, solana_program::instruction::Instruction, InstructionData};
+// Each test file uses a part of this module.
+#![allow(dead_code)]
+
+use anchor_lang::{
+    prelude::*, solana_program::instruction::Instruction, Discriminator, InstructionData,
+};
 use anchor_spl::{
     associated_token::get_associated_token_address_with_program_id,
     token::spl_token,
     token_2022::spl_token_2022::{self, state::Account as TokenAccount},
 };
-use cpi_example::cp_amm::{
-    self,
-    client::{accounts, args},
-    constants::{
-        CUSTOMIZABLE_POOL_PREFIX, POOL_AUTHORITY_PREFIX, POSITION_NFT_ACCOUNT_PREFIX,
-        POSITION_PREFIX, TOKEN_VAULT_PREFIX,
+use cpi_example::{
+    accounts,
+    cp_amm::{
+        self,
+        constants::{
+            CUSTOMIZABLE_POOL_PREFIX, POOL_AUTHORITY_PREFIX, POSITION_NFT_ACCOUNT_PREFIX,
+            POSITION_PREFIX, TOKEN_VAULT_PREFIX,
+        },
+        types::{
+            BaseFeeParameters, InitializeCustomizablePoolParameters, PoolFeeParameters,
+            SwapParameters2,
+        },
     },
-    types::{BaseFeeParameters, InitializeCustomizablePoolParameters, PoolFeeParameters},
+    instruction,
 };
 use litesvm::{
     types::{FailedTransactionMetadata, TransactionMetadata},
@@ -23,24 +34,14 @@ use solana_signer::Signer;
 use solana_transaction::{InstructionError, Transaction, TransactionError};
 
 pub const TOKENS: u64 = 1_000_000;
-
-const SQRT_PRICE_ONE: u128 = 1 << 64;
-const ONE_PERCENT: u64 = cp_amm::constants::FEE_DENOMINATOR / 100;
-
-/// A pool with a price of 1 and a 1% fee. Token A is a Token 2022 mint, token B an SPL Token mint.
-pub struct Market {
-    pub svm: LiteSVM,
-    pub pool: Pubkey,
-    pub token_a: Token,
-    pub token_b: Token,
-    minter: Keypair,
-}
+pub const SQRT_PRICE_ONE: u128 = 1 << 64;
+pub const BOTH_TOKENS: u8 = 0;
+pub const COMPOUNDING: u8 = 2;
 
 #[derive(Clone, Copy)]
 pub struct Token {
     pub mint: Pubkey,
     pub program: Pubkey,
-    pub pool_vault: Pubkey,
 }
 
 impl Token {
@@ -66,8 +67,38 @@ impl Position {
     }
 }
 
+/// A pool with a price of 1 and a 1% fee. Token A is a Token 2022 mint, token B an SPL Token mint.
+/// The creator owns the pool's first position.
+pub struct Market {
+    pub svm: LiteSVM,
+    pub pool: Pubkey,
+    pub token_a: Token,
+    pub token_b: Token,
+    pub creator: Keypair,
+    pub position: Position,
+    minter: Keypair,
+}
+
 impl Market {
-    pub fn new() -> Self {
+    pub fn new(collect_fee_mode: u8) -> Self {
+        let mut market = Self::without_pool();
+        market.pool = cp_amm_pda(&[
+            CUSTOMIZABLE_POOL_PREFIX,
+            market.token_a.mint.max(market.token_b.mint).as_ref(),
+            market.token_a.mint.min(market.token_b.mint).as_ref(),
+        ]);
+        let nft_mint = Keypair::new();
+        market.position = Position::new(nft_mint.pubkey());
+        let initialize_pool = market.initialize_customizable_pool(collect_fee_mode);
+        let creator = market.creator.insecure_clone();
+        market
+            .send(initialize_pool, &[&creator, &nft_mint])
+            .unwrap();
+        market
+    }
+
+    /// The mints and a funded creator. `pool` and `position` are not set.
+    pub fn without_pool() -> Self {
         let mut svm = LiteSVM::new();
         let example = env!("CARGO_MANIFEST_DIR");
         svm.add_program_from_file(
@@ -83,111 +114,87 @@ impl Market {
 
         let minter = Keypair::new();
         svm.airdrop(&minter.pubkey(), 10_000_000_000).unwrap();
-        let mut create_mint = |program: Pubkey| {
-            CreateMint::new(&mut svm, &minter)
-                .decimals(6)
-                .token_program_id(&program)
-                .send()
-                .unwrap()
+        let unset = Token {
+            mint: Pubkey::default(),
+            program: Pubkey::default(),
         };
-        let mint_a = create_mint(spl_token_2022::ID);
-        let mint_b = create_mint(spl_token::ID);
-
-        let pool = cp_amm_pda(&[
-            CUSTOMIZABLE_POOL_PREFIX,
-            mint_a.max(mint_b).as_ref(),
-            mint_a.min(mint_b).as_ref(),
-        ]);
-        let token = |mint: Pubkey, program: Pubkey| Token {
-            mint,
-            program,
-            pool_vault: cp_amm_pda(&[TOKEN_VAULT_PREFIX, mint.as_ref(), pool.as_ref()]),
-        };
-
         let mut market = Self {
             svm,
-            pool,
-            token_a: token(mint_a, spl_token_2022::ID),
-            token_b: token(mint_b, spl_token::ID),
+            pool: Pubkey::default(),
+            token_a: unset,
+            token_b: unset,
+            creator: Keypair::new(),
+            position: Position::new(Pubkey::default()),
             minter,
         };
-        market.initialize_pool();
+        market.token_a = market.create_mint(spl_token_2022::ID);
+        market.token_b = market.create_mint(spl_token::ID);
+        market.creator = market.funded_wallet(1_000_000 * TOKENS);
         market
     }
 
-    fn initialize_pool(&mut self) {
-        let creator = self.funded_wallet(1_000_000 * TOKENS);
-        let nft_mint = Keypair::new();
-        let position = Position::new(nft_mint.pubkey());
-        let (token_a, token_b) = (self.token_a, self.token_b);
-
-        let mut base_fee = [0; 27];
-        base_fee[..8].copy_from_slice(&ONE_PERCENT.to_le_bytes());
-
-        let instruction = Instruction {
-            program_id: cp_amm::ID,
-            accounts: accounts::InitializeCustomizablePool {
-                creator: creator.pubkey(),
-                position_nft_mint: position.nft_mint,
-                position_nft_account: position.nft_account,
-                payer: creator.pubkey(),
+    fn initialize_customizable_pool(&self, collect_fee_mode: u8) -> Instruction {
+        let creator = self.creator.pubkey();
+        cpi_instruction(
+            accounts::InitializeCustomizablePool {
+                creator,
+                position_nft_mint: self.position.nft_mint,
+                position_nft_account: self.position.nft_account,
+                payer: creator,
                 pool_authority: pool_authority(),
                 pool: self.pool,
-                position: position.address,
-                token_a_mint: token_a.mint,
-                token_b_mint: token_b.mint,
-                token_a_vault: token_a.pool_vault,
-                token_b_vault: token_b.pool_vault,
-                payer_token_a: token_a.account(&creator.pubkey()),
-                payer_token_b: token_b.account(&creator.pubkey()),
-                token_a_program: token_a.program,
-                token_b_program: token_b.program,
+                position: self.position.address,
+                token_a_mint: self.token_a.mint,
+                token_b_mint: self.token_b.mint,
+                token_a_vault: self.vault(&self.token_a),
+                token_b_vault: self.vault(&self.token_b),
+                payer_token_a: self.token_a.account(&creator),
+                payer_token_b: self.token_b.account(&creator),
+                token_a_program: self.token_a.program,
+                token_b_program: self.token_b.program,
                 token_2022_program: spl_token_2022::ID,
                 system_program: System::id(),
-                event_authority: event_authority(),
-                program: cp_amm::ID,
-            }
-            .to_account_metas(None),
-            data: args::InitializeCustomizablePool {
-                params: InitializeCustomizablePoolParameters {
-                    pool_fees: PoolFeeParameters {
-                        base_fee: BaseFeeParameters { data: base_fee },
-                        compounding_fee_bps: 0,
-                        padding: 0,
-                        dynamic_fee: None,
-                    },
-                    sqrt_min_price: u128::from_le_bytes(cp_amm::constants::MIN_SQRT_PRICE_LE_BYTES),
-                    sqrt_max_price: u128::from_le_bytes(cp_amm::constants::MAX_SQRT_PRICE_LE_BYTES),
-                    has_alpha_vault: false,
-                    liquidity: liquidity(100_000 * TOKENS),
-                    sqrt_price: SQRT_PRICE_ONE,
-                    activation_type: 0,
-                    collect_fee_mode: 0,
-                    activation_point: None,
-                },
-            }
-            .data(),
-        };
-        self.send(instruction, &[&creator, &nft_mint]).unwrap();
+                cp_amm_event_authority: event_authority(),
+                cp_amm_program: cp_amm::ID,
+            },
+            instruction::InitializeCustomizablePool {
+                params: pool_parameters(collect_fee_mode),
+            },
+        )
     }
 
-    /// A wallet with SOL and `amount` of each token.
-    pub fn funded_wallet(&mut self, amount: u64) -> Keypair {
+    pub fn create_mint(&mut self, program: Pubkey) -> Token {
+        let mint = CreateMint::new(&mut self.svm, &self.minter)
+            .decimals(6)
+            .token_program_id(&program)
+            .send()
+            .unwrap();
+        Token { mint, program }
+    }
+
+    pub fn wallet(&mut self) -> Keypair {
         let wallet = Keypair::new();
         self.svm.airdrop(&wallet.pubkey(), 1_000_000_000).unwrap();
-        self.fund(&wallet.pubkey(), amount);
         wallet
     }
 
-    /// Creates the owner's token accounts with `amount` of each token.
-    pub fn fund(&mut self, owner: &Pubkey, amount: u64) {
+    /// A wallet with SOL and `amount` of token A and token B.
+    pub fn funded_wallet(&mut self, amount: u64) -> Keypair {
+        let wallet = self.wallet();
         for token in [self.token_a, self.token_b] {
-            let account =
-                CreateAssociatedTokenAccount::new(&mut self.svm, &self.minter, &token.mint)
-                    .owner(owner)
-                    .token_program_id(&token.program)
-                    .send()
-                    .unwrap();
+            self.fund(&token, &wallet.pubkey(), amount);
+        }
+        wallet
+    }
+
+    /// Creates the owner's token account with `amount` of the token.
+    pub fn fund(&mut self, token: &Token, owner: &Pubkey, amount: u64) {
+        let account = CreateAssociatedTokenAccount::new(&mut self.svm, &self.minter, &token.mint)
+            .owner(owner)
+            .token_program_id(&token.program)
+            .send()
+            .unwrap();
+        if amount > 0 {
             MintTo::new(&mut self.svm, &self.minter, &token.mint, &account, amount)
                 .token_program_id(&token.program)
                 .send()
@@ -195,10 +202,37 @@ impl Market {
         }
     }
 
+    pub fn vault(&self, token: &Token) -> Pubkey {
+        cp_amm_pda(&[TOKEN_VAULT_PREFIX, token.mint.as_ref(), self.pool.as_ref()])
+    }
+
     pub fn balance(&self, token: &Token, owner: &Pubkey) -> u64 {
-        get_spl_account::<TokenAccount>(&self.svm, &token.account(owner))
+        self.amount(&token.account(owner))
+    }
+
+    pub fn amount(&self, token_account: &Pubkey) -> u64 {
+        get_spl_account::<TokenAccount>(&self.svm, token_account)
             .unwrap()
             .amount
+    }
+
+    /// The data of a DAMM v2 account.
+    pub fn state<T: Discriminator + bytemuck::Pod>(&self, address: &Pubkey) -> T {
+        let data = self.svm.get_account(address).unwrap().data;
+        assert!(data.starts_with(T::DISCRIMINATOR));
+        bytemuck::pod_read_unaligned(&data[T::DISCRIMINATOR.len()..])
+    }
+
+    pub fn exists(&self, address: &Pubkey) -> bool {
+        self.svm
+            .get_account(address)
+            .is_some_and(|account| account.lamports > 0)
+    }
+
+    pub fn warp(&mut self, seconds: u64) {
+        let mut clock: Clock = self.svm.get_sysvar();
+        clock.unix_timestamp += seconds as i64;
+        self.svm.set_sysvar(&clock);
     }
 
     pub fn swap(
@@ -208,30 +242,100 @@ impl Market {
         amount_in: u64,
         minimum_amount_out: u64,
     ) -> Instruction {
-        Instruction {
-            program_id: cpi_example::ID,
-            accounts: cpi_example::accounts::Swap {
-                user: *user,
+        cpi_instruction(
+            accounts::Swap2 {
+                pool_authority: pool_authority(),
+                pool: self.pool,
                 input_token_account: input.account(user),
                 output_token_account: output.account(user),
-                pool: self.pool,
-                pool_authority: pool_authority(),
-                token_a_vault: self.token_a.pool_vault,
-                token_b_vault: self.token_b.pool_vault,
+                token_a_vault: self.vault(&self.token_a),
+                token_b_vault: self.vault(&self.token_b),
                 token_a_mint: self.token_a.mint,
                 token_b_mint: self.token_b.mint,
+                payer: *user,
                 token_a_program: self.token_a.program,
                 token_b_program: self.token_b.program,
+                referral_token_account: None,
                 cp_amm_event_authority: event_authority(),
                 cp_amm_program: cp_amm::ID,
-            }
-            .to_account_metas(None),
-            data: cpi_example::instruction::Swap {
-                amount_in,
-                minimum_amount_out,
-            }
-            .data(),
+            },
+            instruction::Swap2 {
+                params: SwapParameters2 {
+                    amount_0: amount_in,
+                    amount_1: minimum_amount_out,
+                    swap_mode: 0,
+                },
+            },
+        )
+    }
+
+    /// Swaps in both directions, so that the positions earn fees in both tokens.
+    pub fn trade(&mut self) {
+        let trader = self.funded_wallet(100 * TOKENS);
+        let (token_a, token_b) = (self.token_a, self.token_b);
+        for tokens in [(&token_a, &token_b), (&token_b, &token_a)] {
+            let swap = self.swap(&trader.pubkey(), tokens, 50 * TOKENS, 0);
+            self.send(swap, &[&trader]).unwrap();
         }
+    }
+
+    /// Creates an empty position that the owner pays for.
+    pub fn create_position(&mut self, owner: &Keypair) -> Position {
+        let nft_mint = Keypair::new();
+        let position = Position::new(nft_mint.pubkey());
+        let create_position = cpi_instruction(
+            accounts::CreatePosition {
+                owner: owner.pubkey(),
+                position_nft_mint: position.nft_mint,
+                position_nft_account: position.nft_account,
+                pool: self.pool,
+                position: position.address,
+                pool_authority: pool_authority(),
+                payer: owner.pubkey(),
+                token_program: spl_token_2022::ID,
+                system_program: System::id(),
+                cp_amm_event_authority: event_authority(),
+                cp_amm_program: cp_amm::ID,
+            },
+            instruction::CreatePosition {},
+        );
+        self.send(create_position, &[owner, &nft_mint]).unwrap();
+        position
+    }
+
+    /// The `remove_all_liquidity` accounts, which `remove_liquidity` has too.
+    pub fn remove_liquidity_accounts(
+        &self,
+        owner: &Pubkey,
+        position: &Position,
+    ) -> accounts::RemoveAllLiquidity {
+        accounts::RemoveAllLiquidity {
+            pool_authority: pool_authority(),
+            pool: self.pool,
+            position: position.address,
+            token_a_account: self.token_a.account(owner),
+            token_b_account: self.token_b.account(owner),
+            token_a_vault: self.vault(&self.token_a),
+            token_b_vault: self.vault(&self.token_b),
+            token_a_mint: self.token_a.mint,
+            token_b_mint: self.token_b.mint,
+            position_nft_account: position.nft_account,
+            signer: *owner,
+            token_a_program: self.token_a.program,
+            token_b_program: self.token_b.program,
+            cp_amm_event_authority: event_authority(),
+            cp_amm_program: cp_amm::ID,
+        }
+    }
+
+    pub fn remove_all_liquidity(&self, owner: &Pubkey, position: &Position) -> Instruction {
+        cpi_instruction(
+            self.remove_liquidity_accounts(owner, position),
+            instruction::RemoveAllLiquidity {
+                token_a_amount_threshold: 0,
+                token_b_amount_threshold: 0,
+            },
+        )
     }
 
     /// Sends the instruction. The first signer pays the fee.
@@ -251,6 +355,47 @@ impl Market {
     }
 }
 
+/// An instruction of the example program.
+pub fn cpi_instruction(accounts: impl ToAccountMetas, data: impl InstructionData) -> Instruction {
+    Instruction {
+        program_id: cpi_example::ID,
+        accounts: accounts.to_account_metas(None),
+        data: data.data(),
+    }
+}
+
+pub fn pool_fees(compounding_fee_bps: u16) -> PoolFeeParameters {
+    let one_percent = cp_amm::constants::FEE_DENOMINATOR / 100;
+    let mut base_fee = [0; 27];
+    base_fee[..8].copy_from_slice(&one_percent.to_le_bytes());
+    PoolFeeParameters {
+        base_fee: BaseFeeParameters { data: base_fee },
+        compounding_fee_bps,
+        padding: 0,
+        dynamic_fee: None,
+    }
+}
+
+/// The parameters of a pool with about 100,000 of each token over the full price range.
+pub fn pool_parameters(collect_fee_mode: u8) -> InitializeCustomizablePoolParameters {
+    InitializeCustomizablePoolParameters {
+        pool_fees: pool_fees(if collect_fee_mode == COMPOUNDING {
+            5_000
+        } else {
+            0
+        }),
+        sqrt_min_price: u128::from_le_bytes(cp_amm::constants::MIN_SQRT_PRICE_LE_BYTES),
+        sqrt_max_price: u128::from_le_bytes(cp_amm::constants::MAX_SQRT_PRICE_LE_BYTES),
+        has_alpha_vault: false,
+        liquidity: liquidity(100_000 * TOKENS),
+        sqrt_price: SQRT_PRICE_ONE,
+        // Timestamp.
+        activation_type: 1,
+        collect_fee_mode,
+        activation_point: None,
+    }
+}
+
 /// Liquidity that takes about `amount` of each token at a price of 1 over the full price range.
 pub fn liquidity(amount: u64) -> u128 {
     u128::from(amount) << 64
@@ -264,7 +409,7 @@ pub fn event_authority() -> Pubkey {
     cp_amm_pda(&[b"__event_authority"])
 }
 
-fn cp_amm_pda(seeds: &[&[u8]]) -> Pubkey {
+pub fn cp_amm_pda(seeds: &[&[u8]]) -> Pubkey {
     Pubkey::find_program_address(seeds, &cp_amm::ID).0
 }
 

@@ -38,7 +38,7 @@ pnpm test
 
 ## CPI Example
 
-[`examples/cpi`](./examples/cpi) is an Anchor program that swaps and manages a position on DAMM v2 from its own instructions.
+[`examples/cpi`](./examples/cpi) is an Anchor program that calls each user-facing DAMM v2 instruction by CPI, signed by the user's wallet.
 
 ## Deployments
 

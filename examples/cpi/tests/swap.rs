@@ -7,7 +7,7 @@ use solana_signer::Signer;
 
 #[test]
 fn swaps_and_returns_the_amount_received() {
-    let mut market = Market::new();
+    let mut market = Market::new(BOTH_TOKENS);
     let user = market.funded_wallet(100 * TOKENS);
     let (token_a, token_b) = (market.token_a, market.token_b);
 
@@ -30,7 +30,7 @@ fn swaps_and_returns_the_amount_received() {
 
 #[test]
 fn swap_fails_below_the_minimum_amount_out() {
-    let mut market = Market::new();
+    let mut market = Market::new(BOTH_TOKENS);
     let user = market.funded_wallet(100 * TOKENS);
     let (token_a, token_b) = (market.token_a, market.token_b);
 
@@ -47,7 +47,7 @@ fn swap_fails_below_the_minimum_amount_out() {
 
 #[test]
 fn swap_rejects_another_program_in_place_of_damm_v2() {
-    let mut market = Market::new();
+    let mut market = Market::new(BOTH_TOKENS);
     let user = market.funded_wallet(100 * TOKENS);
     let (token_a, token_b) = (market.token_a, market.token_b);
 

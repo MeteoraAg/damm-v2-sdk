@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Removed the unused `chain` dependency. The SDK does not import it.
 - The published package no longer includes source maps.
+- The published package includes `docs.md` and `CHANGELOG.md`.
 
 ## damm_v2_sdk [2.0.0]
 

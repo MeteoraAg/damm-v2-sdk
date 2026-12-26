@@ -1,6 +1,6 @@
 {
 	"name": "@meteora-ag/cp-amm-sdk",
-	"version": "2.0.0",
+	"version": "2.0.1",
 	"packageManager": "pnpm@10.33.1",
 	"description": "SDK for DAMM v2",
 	"main": "./dist/index.js",
@@ -44,7 +44,6 @@
 	"dependencies": {
 		"@solana-program/system": "^0.16.0",
 		"@solana-program/token-2022": "^0.20.2",
-		"chain": "^0.4.0",
 		"decimal.js": "^10.4.2"
 	},
 	"peerDependencies": {

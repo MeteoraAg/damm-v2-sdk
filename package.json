@@ -1,6 +1,6 @@
 {
 	"name": "@meteora-ag/cp-amm-sdk",
-	"version": "2.0.0",
+	"version": "2.0.1",
 	"packageManager": "pnpm@10.33.1",
 	"description": "SDK for DAMM v2",
 	"main": "./dist/index.js",
@@ -12,11 +12,39 @@
 		"type": "git",
 		"url": "git+https://github.com/MeteoraAg/damm-v2-sdk.git"
 	},
+	"homepage": "https://github.com/MeteoraAg/damm-v2-sdk#readme",
+	"bugs": {
+		"url": "https://github.com/MeteoraAg/damm-v2-sdk/issues"
+	},
+	"keywords": [
+		"meteora-ag",
+		"damm",
+		"damm-v2",
+		"cp-amm"
+	],
 	"license": "MIT",
 	"files": [
 		"dist/**",
+		"docs.md",
+		"CHANGELOG.md",
 		"LICENSE"
 	],
+	"exports": {
+		".": {
+			"import": {
+				"types": "./dist/index.d.mts",
+				"default": "./dist/index.mjs"
+			},
+			"require": {
+				"types": "./dist/index.d.ts",
+				"default": "./dist/index.js"
+			}
+		},
+		"./package.json": "./package.json"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
 	"scripts": {
 		"lint:fix": "prettier */*.js \"*/**/*{.js,.ts}\" -w",
 		"lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check",
@@ -44,7 +72,6 @@
 	"dependencies": {
 		"@solana-program/system": "^0.16.0",
 		"@solana-program/token-2022": "^0.20.2",
-		"chain": "^0.4.0",
 		"decimal.js": "^10.4.2"
 	},
 	"peerDependencies": {

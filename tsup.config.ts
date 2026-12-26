@@ -4,7 +4,7 @@ const config: Options = {
   entry: ["src/index.ts"],
   format: ["esm", "cjs"],
   splitting: true,
-  sourcemap: true,
+  sourcemap: false,
   minify: false,
   clean: true,
   skipNodeModulesBundle: true,

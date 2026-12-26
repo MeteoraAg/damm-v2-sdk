@@ -4,10 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## damm_v2_sdk [2.0.1]
 
+### Changed
+
+- Added `exports`, `homepage`, `bugs`, `keywords`, and `publishConfig.access` to `package.json`.
+- The README links to the published `docs.md`.
+
 ### Removed
 
 - Removed the unused `chain` dependency. The SDK does not import it.
 - The published package no longer includes source maps.
+
+### Fixed
+
 - The published package includes `docs.md` and `CHANGELOG.md`.
 
 ## damm_v2_sdk [2.0.0]

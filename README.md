@@ -36,6 +36,10 @@ pnpm install
 pnpm test
 ```
 
+## CPI Example
+
+[`examples/cpi`](./examples/cpi) is an Anchor program that swaps and manages a position on DAMM v2 from its own instructions.
+
 ## Deployments
 
 - Mainnet-beta: cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG

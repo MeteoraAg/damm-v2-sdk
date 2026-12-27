@@ -426,7 +426,7 @@ const { instructions } = await cpAmm.createPool({
 
 **Notes**
 
-- Both token amounts must be greater than zero
+- At least one token amount must be greater than zero
 - If using native SOL, it will be automatically wrapped to wSOL
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - The `config` parameter should be a valid configuration account
@@ -439,7 +439,7 @@ const { instructions } = await cpAmm.createPool({
 
 ### createCustomPool
 
-Creates a customizable pool with specific fee parameters, reward settings, and activation conditions.
+Creates a customizable pool with specific fee parameters and activation conditions.
 
 **Function**
 
@@ -577,7 +577,7 @@ const { instructions, pool, position } = await cpAmm.createCustomPool({
   poolFees,
   hasAlphaVault: false,
   collectFeeMode: 0, // 0: BothToken, 1: OnlyB, 2: Compounding
-  activationPoint: BigInt(Date.now()),
+  activationPoint: null, // null activates the pool immediately
   activationType: 1, // 0: slot, 1: timestamp
   tokenAProgram,
   tokenBProgram,
@@ -837,7 +837,7 @@ const { instructions: revokeInstructions } =
 - `positionNftAccount` is the token account that currently holds the position NFT.
 - The transaction SPL-approves the `delegate` on that token account and sets the on-chain permission bitmask, so both are kept in sync.
 - Build the `permission` bitmask with `encodeDelegatePermissions`, which OR-combines the `PositionDelegatePermission` flags.
-- The `*ToOwner` variants restrict the delegate to sending the withdrawn tokens/fees/rewards to the owner's token accounts rather than the delegate's.
+- The `*ToOwner` variants restrict the delegate to sending the withdrawn tokens/fees/rewards to the owner's associated token accounts rather than the delegate's.
 - Pass an empty permission set to revoke the delegate.
 
 ---
@@ -909,8 +909,8 @@ interface GetQuoteParams {
     mint: Account<Mint>;
     currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
-  tokenADecimal: number; // The decimal of the input token
-  tokenBDecimal: number; // The decimal of the output token
+  tokenADecimal: number; // The decimals of token A
+  tokenBDecimal: number; // The decimals of token B
   hasReferral?: boolean; // Whether the swap has a referral token account
 }
 ```
@@ -921,7 +921,7 @@ An object containing:
 
 - `swapInAmount`: The original input amount
 - `consumedInAmount`: The actual input amount used (after transfer fees)
-- `swapOutAmount`: The expected output amount
+- `swapOutAmount`: The expected output amount, before the output mint's Token-2022 transfer fee
 - `minSwapOutAmount`: The minimum output amount accounting for slippage
 - `totalFee`: The total fee to be paid
 - `priceImpact`: The price impact of the swap as a percentage
@@ -1009,8 +1009,8 @@ type GetQuote2Params = {
     mint: Account<Mint>;
     currentEpoch: bigint;
   }; // Token info for Token2022 transfer fee calculations
-  tokenADecimal: number; // The decimal of the input token
-  tokenBDecimal: number; // The decimal of the output token
+  tokenADecimal: number; // The decimals of token A
+  tokenBDecimal: number; // The decimals of token B
   hasReferral: boolean; // Whether the swap has a referral token account
 } & (
   | {
@@ -1032,10 +1032,10 @@ type GetQuote2Params = {
 
 An object containing:
 
-- `includedFeeInputAmount`: The input amount including all applicable fees
+- `includedFeeInputAmount`: The input amount including the trading fee, without the input mint's Token-2022 transfer fee
 - `excludedFeeInputAmount`: The input amount excluding fees
 - `amountLeft`: The remaining amount after the swap (if any)
-- `outputAmount`: The expected output amount
+- `outputAmount`: The expected output amount, before the output mint's Token-2022 transfer fee
 - `nextSqrtPrice`: The next sqrt price after the swap
 - `claimingFee`: The portion of the trading fee claimable by LPs
 - `compoundingFee`: The portion of the trading fee compounded back into pool liquidity (only for `Compounding` collect fee mode)
@@ -1212,7 +1212,7 @@ console.log(`Expected token B: ${withdrawQuote.outAmountB.toString()}`);
 
 - Use this to estimate the tokens you'll receive when removing liquidity
 - The function handles Token2022 transfer fees if token info is provided
-- The calculation accounts for the current price relative to the position's price range
+- The calculation accounts for the current price relative to the pool's price range
 
 ---
 
@@ -1243,7 +1243,7 @@ interface SwapParams {
   tokenAProgram: Address; // Token program for token A
   tokenBProgram: Address; // Token program for token B
   referralTokenAccount: Address | null; // Referral account for fees, null if none
-  receiver?: TransactionSigner; // Optional receiver of the input and output tokens
+  receiver?: TransactionSigner; // Optional wallet that pays the input tokens and receives the output tokens instead of payer
 }
 ```
 
@@ -1322,7 +1322,7 @@ interface Swap2Params {
   tokenAProgram: Address; // Token program for token A
   tokenBProgram: Address; // Token program for token B
   referralTokenAccount: Address | null; // Referral account for fees, null if none
-  receiver?: TransactionSigner; // Optional receiver of the input and output tokens
+  receiver?: TransactionSigner; // Optional wallet that pays the input tokens and receives the output tokens instead of payer
   // Union type: provide one of the following swap mode configurations:
   // ExactIn: { swapMode: SwapMode.ExactIn, amountIn: bigint, minimumAmountOut: bigint }
   // ExactOut: { swapMode: SwapMode.ExactOut, amountOut: bigint, maximumAmountIn: bigint }
@@ -1399,12 +1399,12 @@ interface AddLiquidityParams {
   owner: TransactionSigner; // The owner of the position
   pool: Address; // The pool address
   position: Address; // The position address
-  positionNftAccount: Address; // The ata account of position nft
+  positionNftAccount: Address; // The token account that holds the position NFT
   liquidityDelta: bigint; // The amount of liquidity to add in Q64 format
   maxAmountTokenA: bigint; // Maximum amount of token A to use
   maxAmountTokenB: bigint; // Maximum amount of token B to use
-  tokenAAmountThreshold: bigint; // Minimum acceptable token A amount (slippage protection)
-  tokenBAmountThreshold: bigint; // Minimum acceptable token B amount (slippage protection)
+  tokenAAmountThreshold: bigint; // Maximum acceptable token A amount (slippage protection)
+  tokenBAmountThreshold: bigint; // Maximum acceptable token B amount (slippage protection)
   tokenAMint: Address; // The mint of token A
   tokenBMint: Address; // The mint of token B
   tokenAVault: Address; // The pool's token A vault
@@ -1446,8 +1446,8 @@ const { instructions } = await cpAmm.addLiquidity({
   liquidityDelta: depositQuote.liquidityDelta,
   maxAmountTokenA: 1_000_000_000n,
   maxAmountTokenB: depositQuote.outputAmount,
-  tokenAAmountThreshold: maxAmountTokenA,
-  tokenBAmountThreshold: maxAmountTokenB,
+  tokenAAmountThreshold: 1_000_000_000n,
+  tokenBAmountThreshold: depositQuote.outputAmount,
   tokenAMint: poolState.tokenAMint,
   tokenBMint: poolState.tokenBMint,
   tokenAVault: poolState.tokenAVault,
@@ -1486,8 +1486,8 @@ interface CreatePositionAndAddLiquidity {
   liquidityDelta: bigint; // The amount of liquidity to add
   maxAmountTokenA: bigint; // Maximum token A amount to deposit
   maxAmountTokenB: bigint; // Maximum token B amount to deposit
-  tokenAAmountThreshold: bigint; // Minimum token A threshold (slippage protection)
-  tokenBAmountThreshold: bigint; // Minimum token B threshold (slippage protection)
+  tokenAAmountThreshold: bigint; // Maximum token A amount (slippage protection)
+  tokenBAmountThreshold: bigint; // Maximum token B amount (slippage protection)
   tokenAMint: Address; // Pool's token A mint
   tokenBMint: Address; // Pool's token B mint
   tokenAProgram: Address; // Token program for token A
@@ -1642,7 +1642,7 @@ interface RemoveAllLiquidityParams {
   owner: TransactionSigner; // The owner of the position
   pool: Address; // The pool address
   position: Address; // The position address
-  positionNftAccount: Address; // The ata account of position nft
+  positionNftAccount: Address; // The token account that holds the position NFT
   tokenAAmountThreshold: bigint; // Minimum acceptable token A amount (slippage protection)
   tokenBAmountThreshold: bigint; // Minimum acceptable token B amount (slippage protection)
   tokenAMint: Address; // The mint of token A
@@ -1758,7 +1758,7 @@ const { instructions } = await cpAmm.removeAllLiquidityAndClosePosition({
   3. Claims pending rewards from initialized reward slots
   4. Closes the position and returns the rent
 - The position must be completely unlocked
-- The function will throw an error if the position has any locked liquidity
+- The function throws for locked liquidity only when `vestings` is not empty. Otherwise the transaction fails on-chain
 - This is more gas-efficient than doing these operations separately
 - If there are vesting schedules, they must be refreshed before closing the position
 
@@ -1783,10 +1783,10 @@ interface MergePositionParams {
   positionB: Address; // Source position to merge from
   positionBState: PositionState; // State of the source position
   poolState: PoolState; // State of the pool
-  positionANftAccount: Address; // ata account of target position NFT
-  positionBNftAccount: Address; // ata account of source position NFT
-  tokenAAmountAddLiquidityThreshold: bigint; // Minimum token A amount for add liquidity
-  tokenBAmountAddLiquidityThreshold: bigint; // Minimum token B amount for add liquidity
+  positionANftAccount: Address; // The token account that holds the target position NFT
+  positionBNftAccount: Address; // The token account that holds the source position NFT
+  tokenAAmountAddLiquidityThreshold: bigint; // Maximum token A amount for add liquidity
+  tokenBAmountAddLiquidityThreshold: bigint; // Maximum token B amount for add liquidity
   tokenAAmountRemoveLiquidityThreshold: bigint; // Minimum token A amount for remove liquidity
   tokenBAmountRemoveLiquidityThreshold: bigint; // Minimum token B amount for remove liquidity
   currentPoint: bigint; // Current timestamp or slot number for vesting calculations
@@ -1901,8 +1901,8 @@ const { instructions } = await cpAmm.lockPosition({
   vestingAccount,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
-  cliffPoint: BigInt(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days cliff
-  periodFrequency: BigInt(24 * 60 * 60 * 1000), // 1 day periods
+  cliffPoint: BigInt(Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60), // 7 days cliff (timestamp pool)
+  periodFrequency: BigInt(24 * 60 * 60), // 1 day periods
   cliffUnlockLiquidity: 0n, // No initial unlock
   liquidityPerPeriod: positionState.unlockedLiquidity / 30n, // Unlock over 30 days
   numberOfPeriod: 30, // 30 periods
@@ -1918,8 +1918,8 @@ const { instructions } = await cpAmm.lockPosition({
   payer: wallet,
   position: positionAddress,
   positionNftAccount: positionNftAccount,
-  cliffPoint: BigInt(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days cliff
-  periodFrequency: BigInt(24 * 60 * 60 * 1000), // 1 day periods
+  cliffPoint: BigInt(Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60), // 7 days cliff (timestamp pool)
+  periodFrequency: BigInt(24 * 60 * 60), // 1 day periods
   cliffUnlockLiquidity: 0n, // No initial unlock
   liquidityPerPeriod: positionState.unlockedLiquidity / 30n, // Unlock over 30 days
   numberOfPeriod: 30, // 30 periods
@@ -1932,7 +1932,7 @@ const { instructions } = await cpAmm.lockPosition({
 - Locking positions is useful for creating various incentive mechanisms
 - The vesting schedule controls how quickly liquidity unlocks over time
 - Locked liquidity cannot be withdrawn until it becomes unlocked
-- The vesting account is a new account that must be created
+- The vesting account is a new account that must be created, unless `innerPosition` is `true`
 - The function only locks currently unlocked liquidity
 
 ---
@@ -2034,7 +2034,7 @@ const { instructions } = await cpAmm.refreshVesting({
 
 - Call this function to update the vesting state and unlock available liquidity
 - Should be called periodically to ensure liquidity is properly unlocked
-- If all liquidity is unlocked, the vesting account remains but is no longer used
+- If all liquidity is unlocked, the vesting account is closed and its rent goes to the owner
 - Must be called before removing liquidity if position has vesting accounts
 
 ---
@@ -2065,7 +2065,7 @@ interface ClaimPositionFeeParams {
   tokenBProgram: Address; // Token program for token B
   receiver?: Address; // the wallet that will receive the fees (optional)
   feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is position's owner
-  tempWSolAccount?: TransactionSigner; // the temporary wallet that will receive the fees (optional)
+  tempWSolAccount?: TransactionSigner; // temporary wallet that holds the wrapped SOL, required when receiver is set and a token is native SOL
 }
 ```
 
@@ -2095,8 +2095,8 @@ const { instructions } = await cpAmm.claimPositionFee({
 **Notes**
 
 - Fees are collected when trades occur in the pool
-- Only the position owner can claim fees
-- Fees are earned on both token A and token B based on the amount of liquidity provided
+- The position owner or a delegate with a claim fee permission can claim fees
+- Fees are earned in both token A and token B, or only in token B for `OnlyB` and `Compounding` pools, based on the amount of liquidity provided
 - Fees accumulate over time and should be claimed periodically
 - The SDK handles wrapping/unwrapping of SOL automatically
 
@@ -2156,9 +2156,9 @@ const { instructions } = await cpAmm.claimPositionFee2({
 **Notes**
 
 - Fees are collected when trades occur in the pool
-- Only the position owner can claim fees
-- Fees will claim to receiver address
-- Fees are earned on both token A and token B based on the amount of liquidity provided
+- The position owner or a delegate with a claim fee permission can claim fees
+- Fees are sent to the receiver address. With native SOL, the owner's whole wrapped SOL balance goes to the receiver too
+- Fees are earned in both token A and token B, or only in token B for `OnlyB` and `Compounding` pools, based on the amount of liquidity provided
 - The SDK handles wrapping/unwrapping of SOL automatically
 
 ---
@@ -2177,11 +2177,11 @@ async initializeReward(params: InitializeRewardParams): TxBuilder
 
 ```typescript
 interface InitializeRewardParams {
-  rewardIndex: number; // 0: for creators or admins, 1: for admins only
-  rewardDuration: bigint; // Duration of the reward
+  rewardIndex: number; // 0: for the pool creator or operators, 1: for operators only
+  rewardDuration: bigint; // Duration of the reward in seconds, from 1 day to 1 year
   pool: Address; // The pool address
   rewardMint: Address; // The reward mint address
-  funder: Address; // The
+  funder: Address; // The wallet allowed to fund the reward
   payer: TransactionSigner; // The payer address
   creator: TransactionSigner; // The creator address
   rewardMintProgram: Address; // The reward mint program address
@@ -2197,7 +2197,7 @@ interface InitializeRewardParams {
 ```typescript
 const { instructions } = await cpAmm.initializeReward({
   rewardIndex: 0,
-  rewardDuration: 1000000000n,
+  rewardDuration: 604800n, // 7 days in seconds
   pool: poolAddress,
   rewardMint: rewardMintAddress,
   funder: wallet.address,
@@ -2209,12 +2209,12 @@ const { instructions } = await cpAmm.initializeReward({
 
 **Notes**
 
-- Only the pool creator can initialize a reward
+- Only the pool creator or an operator with the `InitializeReward` permission can initialize a reward
 - The funder is the account that will fund the reward
 - The payer is the account that will pay for the initialize reward transaction
 - The creator is the account that is the creator of the pool
-- The reward mint program is the program that will mint the reward
-- Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for admins only.
+- The reward mint program is the token program of the reward mint
+- Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for operators only.
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported as a reward mint. Use SPL wrapped SOL (`NATIVE_MINT`)
 - The SDK passes the reward mint's access-registry token badge when one exists, else its legacy cp-amm token badge
 
@@ -2234,7 +2234,7 @@ async initializeAndFundReward(params: InitializeAndFundReward): TxBuilder
 
 ```typescript
 interface InitializeAndFundReward {
-  rewardIndex: number; // 0: for creators or admins, 1: for admins only
+  rewardIndex: number; // 0: for the pool creator or operators, 1: for operators only
   rewardDuration: bigint; // Duration of the reward
   pool: Address; // The pool address
   creator: TransactionSigner; // The creator address
@@ -2255,7 +2255,7 @@ interface InitializeAndFundReward {
 ```typescript
 const { instructions } = await cpAmm.initializeAndFundReward({
   rewardIndex: 0,
-  rewardDuration: 1000000000n,
+  rewardDuration: 604800n, // 7 days in seconds
   pool: poolAddress,
   creator: wallet,
   payer: wallet,
@@ -2268,11 +2268,11 @@ const { instructions } = await cpAmm.initializeAndFundReward({
 
 **Notes**
 
-- Only the pool creator can initialize a reward
-- The creator in this case is also the funder of the reward
+- Only the pool creator or an operator with the `InitializeReward` permission can initialize a reward
+- The payer in this case is also the funder of the reward
 - The payer is the account that will pay for the initialize reward transaction
-- The reward mint program is the program that will mint the reward
-- Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for admins only.
+- The reward mint program is the token program of the reward mint
+- Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for operators only.
 - The carryForward parameter specifies whether to carry forward the reward
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported as a reward mint. Use SPL wrapped SOL (`NATIVE_MINT`)
 
@@ -2310,15 +2310,15 @@ const { instructions } = await cpAmm.updateRewardDuration({
   pool: poolAddress,
   signer: wallet,
   rewardIndex: 0,
-  newDuration: 1000000000n,
+  newDuration: 604800n, // 7 days in seconds
 });
 ```
 
 **Notes**
 
-- Only the pool creator or admin can update the duration of a reward
-- The new duration must be greater than the current duration
-- The signer must be the pool creator or admin depending on the `rewardIndex`
+- Only the pool creator or an operator can update the duration of a reward
+- The new duration must differ from the current duration and the previous reward campaign must have ended
+- The signer must be the pool creator or an operator, and only an operator can update `rewardIndex` = 1
 - When the signer has an operator account, the SDK passes it, so an operator with the `UpdateRewardDuration` permission can update `rewardIndex` = 1
 
 ---
@@ -2361,9 +2361,9 @@ const { instructions } = await cpAmm.updateRewardFunder({
 
 **Notes**
 
-- Only the pool creator can update the funder of a reward
-- The new funder must be a valid public key
-- The signer must be the pool creator or admin depending on the `rewardIndex`
+- Only the pool creator or an operator can update the funder of a reward
+- The new funder must differ from the current funder
+- The signer must be the pool creator or an operator, and only an operator can update `rewardIndex` = 1
 - When the signer has an operator account, the SDK passes it, so an operator with the `UpdateRewardFunder` permission can update `rewardIndex` = 1
 
 ---
@@ -2414,7 +2414,7 @@ const { instructions } = await cpAmm.fundReward({
 
 **Notes**
 
-- Only the pool creator can fund rewards
+- Only the reward's configured funder can fund rewards
 - The rewardIndex parameter specifies which reward token to fund
 - The carryForward parameter specifies whether to carry forward the reward
 - The amount parameter specifies the amount to fund
@@ -2441,7 +2441,7 @@ interface ClaimRewardParams {
   positionState: PositionState; // The current position state
   positionNftAccount: Address; // The position NFT account
   rewardIndex: number; // Index of the reward to claim
-  isSkipReward: boolean; // Whether to skip reward transfer
+  isSkipReward: boolean; // Forfeit the pending reward when the reward vault is frozen
   feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is user
 }
 ```
@@ -2474,7 +2474,7 @@ const { instructions } = await cpAmm.claimReward({
 - Pools can have multiple reward tokens configured
 - The rewardIndex parameter specifies which reward token to claim
 - Rewards accrue based on the amount of liquidity provided and duration
-- Only the position owner can claim rewards
+- The position owner or a delegate with a claim reward permission can claim rewards
 - The SDK handles wrapping/unwrapping of SOL automatically
 
 ---
@@ -2515,7 +2515,7 @@ const { instructions } = await cpAmm.withdrawIneligibleReward({
 
 **Notes**
 
-- Only the pool creator can withdraw ineligible rewards
+- Only the reward's configured funder can withdraw ineligible rewards, after the reward duration has ended
 - The rewardIndex parameter specifies which reward token to withdraw
 - The funder parameter specifies the address to withdraw to
 
@@ -2616,10 +2616,10 @@ const { instructions } = await cpAmm.closePosition({
 
 **Notes**
 
-- Position must have zero liquidity before closing
+- Position must have zero liquidity and no unclaimed fees or rewards before closing
 - Use `removeAllLiquidity` first if the position still has liquidity
 - Closing a position returns the rent to the owner
-- This function only closes the position account, not the NFT
+- This function also burns the position NFT and closes its mint and token account
 - For a full cleanup, use `removeAllLiquidityAndClosePosition` instead
 
 ---
@@ -2731,7 +2731,7 @@ interface SplitPosition2Params {
   firstPositionNftAccount: Address; // The first position NFT account
   secondPosition: Address; // The second position address
   secondPositionNftAccount: Address; // The second position NFT account
-  numerator: number; // The numerator to split the position by, which is a percentage of the position
+  numerator: number; // The share to move to the second position, out of SPLIT_POSITION_DENOMINATOR (1,000,000,000)
 }
 ```
 
@@ -2840,7 +2840,7 @@ Parsed PoolState.
 
 ```typescript
 const poolState = await cpAmm.fetchPoolState(poolAddress);
-console.log(`Current Price: ${poolState.sqrtPrice.toString()}`);
+console.log(`Current sqrt price (Q64): ${poolState.sqrtPrice.toString()}`);
 console.log(`Liquidity: ${poolState.liquidity.toString()}`);
 ```
 
@@ -3027,7 +3027,7 @@ console.log(
 
 ### getMultipleConfigs
 
-Fetches multiple Config states in a single RPC call.
+Fetches multiple Config states in batches of 100 accounts per RPC call.
 
 **Function**
 
@@ -3064,7 +3064,7 @@ configStates.forEach((config, i) => {
 
 ### getMultiplePools
 
-Fetches multiple Pool states in a single RPC call.
+Fetches multiple Pool states in batches of 100 accounts per RPC call.
 
 **Function**
 
@@ -3098,7 +3098,7 @@ poolStates.forEach((pool, i) => {
 
 ### getMultiplePositions
 
-Fetches multiple Position states in a single RPC call.
+Fetches multiple Position states in batches of 100 accounts per RPC call.
 
 **Function**
 
@@ -3581,12 +3581,13 @@ An object containing:
 ```typescript
 const positionState = await cpAmm.fetchPositionState(positionAddress);
 const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
-const currentSlot = await rpc.getSlot().send();
+const { activationType } = await cpAmm.fetchPoolState(positionState.pool);
+const currentPoint = await getCurrentPoint(rpc, activationType);
 
 const { canUnlock, reason } = cpAmm.canUnlockPosition(
   positionState,
   vestings.map((v) => ({ account: v.publicKey, vestingState: v.account })),
-  currentSlot,
+  currentPoint,
 );
 
 if (canUnlock) {
@@ -3598,9 +3599,9 @@ if (canUnlock) {
 
 **Notes**
 
-- Returns `{ canUnlock: false, reason: "Position is permanently locked" }` if the position has permanent locked liquidity
+- Returns `{ canUnlock: false, reason: "Position is permanently locked" }` if `vestings` is not empty and the position has permanent locked liquidity
 - Returns `{ canUnlock: false, reason: "Position has incomplete vesting schedule" }` if any vesting schedule is still active
-- Returns `{ canUnlock: true }` if no locks or all vesting schedules are complete
+- Returns `{ canUnlock: true }` if `vestings` is empty, even with permanently locked or inner vested liquidity, or if all vesting schedules are complete
 
 ---
 
@@ -3781,7 +3782,7 @@ Boolean indicating whether the vesting schedule is complete and all liquidity ca
 ```typescript
 const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
 if (vestings.length > 0) {
-  const isComplete = isVestingComplete(vestings[0].account, BigInt(Date.now()));
+  const isComplete = isVestingComplete(vestings[0].account, BigInt(Math.floor(Date.now() / 1000))); // timestamp pool
   if (isComplete) {
     console.log("Vesting schedule is complete, all liquidity can be released");
   } else {
@@ -3865,7 +3866,7 @@ const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
 if (vestings.length > 0) {
   const availableLiquidity = getAvailableVestingLiquidity(
     vestings[0].account,
-    BigInt(Date.now()),
+    BigInt(Math.floor(Date.now() / 1000)), // timestamp pool
   );
   console.log(
     `Available liquidity to withdraw: ${availableLiquidity.toString()}`,
@@ -4047,14 +4048,14 @@ const price = getPriceFromSqrtPrice(
   6, // USDC has 6 decimals
   9, // SOL has 9 decimals
 );
-console.log(`Current price: ${price} USDC per SOL`);
+console.log(`Current price: ${price} SOL per USDC`);
 ```
 
 **Notes**
 
 - Converts the internal sqrt price representation to a human-readable price
-- Formula: (sqrtPrice >> 64)^2 \* 10^(tokenADecimal - tokenBDecimal)
-- The result represents the price of token B in terms of token A
+- Formula: (sqrtPrice / 2^64)^2 \* 10^(tokenADecimal - tokenBDecimal)
+- The result represents the price of token A in terms of token B
 - Useful for displaying current pool prices to users
 
 ---
@@ -4086,7 +4087,7 @@ The sqrt price as a bigint in Q64 format.
 **Example**
 
 ```typescript
-const price = "0.05"; // 0.05 USDC per SOL
+const price = "0.05"; // 0.05 SOL per USDC
 const sqrtPrice = getSqrtPriceFromPrice(
   price,
   6, // USDC has 6 decimals
@@ -4100,7 +4101,7 @@ console.log(`Sqrt price in Q64 format: ${sqrtPrice.toString()}`);
 - Converts a human-readable price to the internal sqrt price representation
 - Formula: `sqrt(price / 10^(tokenADecimal - tokenBDecimal)) << 64`
 - Useful when creating pools with a specific initial price
-- Can be used to define price boundaries for concentrated liquidity positions
+- Can be used to define the price boundaries of a concentrated liquidity pool
 - `price` is quote-natural per base-natural. If the UI shows a ScaledUiAmount price, convert with `TokenScale.unscalePrice` first. Do not scale inside this helper.
 
 ---
@@ -4200,7 +4201,7 @@ function getUnClaimLpFee(
 
 - `poolState`: The current state of the pool
 - `positionState`: The current state of the position
-- `currentTime`: Slot or timestamp used to project reward accrual. Omit it to use the stored reward accumulator.
+- `currentTime`: Unix timestamp in seconds used to project reward accrual. Omit it to use the stored reward accumulator.
 
 **Returns**
 
@@ -4316,7 +4317,7 @@ getBaseFeeParams(
 ```typescript
 baseFeeParams: {
   baseFeeMode: BaseFeeMode; // base fee mode
-  rateLimiterParam?: { // if you choose BaseFeeMode.RateLimiter mode
+  rateLimiterParam?: { // deprecated: BaseFeeMode.RateLimiter throws DeprecatedBaseFeeModeError
     baseFeeBps: number; // base fee in basis points
     feeIncrementBps: number; // fee increment in basis points
     referenceAmount: number; // reference amount (in terms of quote token)
@@ -4327,14 +4328,14 @@ baseFeeParams: {
     startingFeeBps: number; // starting fee in basis points
     endingFeeBps: number; // ending fee in basis points
     numberOfPeriod: number; // number of periods
-    totalDuration: number; // total duration in seconds
+    totalDuration: number; // total duration in seconds, or in slots for slot-activated pools
   };
   feeMarketCapSchedulerParam?: { // if you choose BaseFeeMode.FeeMarketCapSchedulerLinear or BaseFeeMode.FeeMarketCapSchedulerExponential mode
     startingFeeBps: number; // starting fee in basis points
     endingFeeBps: number; // ending fee in basis points
     numberOfPeriod: number; // number of periods
     priceMultiple: number; // target spot-price multiple from the initial price (e.g. 1000 for 1000x). Must be > 1.
-    schedulerExpirationDuration: number; // scheduler expiration duration in seconds
+    schedulerExpirationDuration: number; // scheduler expiration duration in seconds, or in slots for slot-activated pools
   };
 }
 ```
@@ -4364,7 +4365,7 @@ const baseFee = getBaseFeeParams({
 
 ### getDynamicFeeParams
 
-Calculates the parameters needed for dynamic fee. This function will always return dynamic fee parameters that are configured to be 20% of the feeBps that you input in.
+Calculates the parameters needed for dynamic fee. This function will always return dynamic fee parameters whose maximum dynamic fee is 20% of the feeBps that you input in.
 
 **Key Features**
 
@@ -4470,7 +4471,7 @@ const encoded = encodeFeeMarketCapSchedulerParams(
 
 ### encodeFeeRateLimiterParams
 
-Encodes Rate Limiter parameters into Borsh format for pool creation.
+Encodes Rate Limiter parameters into Borsh format. The program rejects them for new pools and configs with `DeprecatedBaseFeeMode`.
 
 **Function**
 
@@ -4540,7 +4541,7 @@ interface BorshFeeTimeScheduler {
 
 ```typescript
 // Decode from EvtInitializePool event
-const decoded = decodeFeeTimeSchedulerParams(eventData.baseFee.data);
+const decoded = decodeFeeTimeSchedulerParams(eventData.poolFees.baseFee.data);
 console.log(`Starting Fee: ${decoded.cliffFeeNumerator.toString()}`);
 console.log(`Number of Periods: ${decoded.numberOfPeriod}`);
 ```
@@ -4578,7 +4579,7 @@ interface BorshFeeMarketCapScheduler {
 
 ```typescript
 // Decode from EvtInitializePool event
-const decoded = decodeFeeMarketCapSchedulerParams(eventData.baseFee.data);
+const decoded = decodeFeeMarketCapSchedulerParams(eventData.poolFees.baseFee.data);
 console.log(`Starting Fee: ${decoded.cliffFeeNumerator.toString()}`);
 console.log(`Sqrt Price Step: ${decoded.sqrtPriceStepBps} bps`);
 ```
@@ -4616,7 +4617,7 @@ interface BorshFeeRateLimiter {
 
 ```typescript
 // Decode from EvtInitializePool event
-const decoded = decodeFeeRateLimiterParams(eventData.baseFee.data);
+const decoded = decodeFeeRateLimiterParams(eventData.poolFees.baseFee.data);
 console.log(`Base Fee: ${decoded.cliffFeeNumerator.toString()}`);
 console.log(`Max Fee: ${decoded.maxFeeBps} bps`);
 ```

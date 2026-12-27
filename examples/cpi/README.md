@@ -40,6 +40,8 @@ cargo build-sbf
 cargo test
 ```
 
+`idls/cp_amm.json` is a symbolic link. If Git checked it out as a text file, which it can do on Windows, replace it with a copy of `src/idl/cp_amm.json`.
+
 ## Use It in Your Program
 
 Copy the files you need from `src/instructions`, and `src/idl/cp_amm.json` into an `idls` folder next to your `Cargo.toml`. In this example `idls/cp_amm.json` is a link to that file. Set your own program ID in `declare_id!`.

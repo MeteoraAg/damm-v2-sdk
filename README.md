@@ -36,6 +36,10 @@ pnpm install
 pnpm test
 ```
 
+## CPI Example
+
+[`examples/cpi`](./examples/cpi) is an Anchor program that calls each user-facing DAMM v2 instruction by CPI, signed by the user's wallet.
+
 ## Deployments
 
 - Mainnet-beta: cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG

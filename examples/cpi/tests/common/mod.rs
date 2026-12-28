@@ -105,7 +105,7 @@ impl Market {
             cpi_example::ID,
             format!("{example}/target/deploy/cpi_example.so"),
         )
-        .expect("run `cargo build-sbf` first");
+        .expect("run `cargo build-sbf --arch v3` first");
         svm.add_program_from_file(
             cp_amm::ID,
             format!("{example}/../../tests/fixtures/cp_amm.so"),

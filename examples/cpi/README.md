@@ -32,11 +32,11 @@ Instructions of the admin and operators are left out, and so are `swap` and `spl
 
 ## Build and Test
 
-You need Rust and the [Solana CLI](https://solana.com/docs/intro/installation).
+You need Rust and the [Solana CLI](https://solana.com/docs/intro/installation) 4.1 or later. `--arch v3` builds for SBPF version 3, the only version that mainnet accepts for new programs.
 
 ```bash
 cd examples/cpi
-cargo build-sbf
+cargo build-sbf --arch v3
 cargo test
 ```
 

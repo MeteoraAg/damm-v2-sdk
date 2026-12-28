@@ -44,7 +44,9 @@ cargo test
 
 ## Use It in Your Program
 
-Copy the files you need from `src/instructions`, and `src/idl/cp_amm.json` into an `idls` folder next to your `Cargo.toml`. In this example `idls/cp_amm.json` is a link to that file. Set your own program ID in `declare_id!`.
+1. Copy the files you need from `src/instructions`, and `src/idl/cp_amm.json` into an `idls` folder next to your `Cargo.toml`. In this example `idls/cp_amm.json` is a link to that file.
+2. Add [`declare_program!(cp_amm);`](https://www.anchor-lang.com/docs/features/declare-program) to your `lib.rs` and the dependencies of [`Cargo.toml`](./Cargo.toml) to yours. The instruction files import `crate::cp_amm`, the module it generates from the IDL.
+3. Set your own program ID in `declare_id!`.
 
 Keep these properties when you change the code:
 

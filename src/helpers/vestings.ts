@@ -2,12 +2,12 @@ import { VestingState } from "../types";
 
 /**
  * Checks if a vesting schedule is ready for full release
- * @param vestingData The vesting account data
+ * @param vestingData The vesting account data, or the position data for its inner vesting
  * @param currentPoint Current timestamp or slot
  * @returns True if the vesting is complete and all liquidity can be released
  */
 export function isVestingComplete(
-  vestingData: VestingState,
+  vestingData: Pick<VestingState, "innerVesting">,
   currentPoint: bigint,
 ): boolean {
   const cliffPoint = vestingData.innerVesting.cliffPoint;
@@ -34,13 +34,12 @@ export function getTotalLockedLiquidity(vestingData: VestingState): bigint {
 
 /**
  * Calculates the available liquidity to withdraw based on vesting schedule
- * @param vestingData The vesting account data
- * @param positionData The position account data
+ * @param vestingData The vesting account data, or the position data for its inner vesting
  * @param currentPoint Current timestamp or slot
  * @returns The amount of liquidity available to withdraw
  */
 export function getAvailableVestingLiquidity(
-  vestingData: VestingState,
+  vestingData: Pick<VestingState, "innerVesting">,
   currentPoint: bigint,
 ): bigint {
   const {

@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## damm_v2_sdk [2.0.2]
+
+### Changed
+
+- `isVestingComplete` and `getAvailableVestingLiquidity` also take a position state, for its inner vesting.
+
+### Fixed
+
+- `canUnlockPosition` checks the permanent lock and the inner vesting of the position with or without vesting accounts. It returned `canUnlock: true` for such a position without vesting accounts before. `removeAllLiquidityAndClosePosition` and `mergePosition` use the same check, so they throw where the transaction failed before.
+- `mergePosition` adds the liquidity that the inner vesting of the source position has released to the target position. It sent the tokens of that liquidity to the owner's wallet before.
+- `createPool`, `createCustomPool` and `createCustomPoolWithDynamicConfig` unwrap the payer's wrapped SOL at the end when a token of the pool is SOL, as the other builders do. They left the account open before. Remove your own unwrap instruction if you append one to theirs, because it would close an account that is already closed.
+
 ## damm_v2_sdk [2.0.1]
 
 ### Changed

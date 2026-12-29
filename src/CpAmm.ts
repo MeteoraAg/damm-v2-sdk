@@ -822,6 +822,13 @@ export class CpAmm {
 
       preInstructions.push(...wrapSOLIx);
     }
+
+    const postInstructions: Instruction[] = [];
+    if ([tokenAMint, tokenBMint].includes(NATIVE_MINT)) {
+      const closeWrappedSOLIx = await unwrapSOLInstruction(payer);
+      postInstructions.push(closeWrappedSOLIx);
+    }
+
     const tokenBadgeAccounts = await this.getTokenBadgeAccounts(
       tokenAMint,
       tokenBMint,
@@ -835,6 +842,7 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     };
   }
@@ -1550,8 +1558,8 @@ export class CpAmm {
    * Checks if a position can be unlocked based on its locking state and vesting schedules.
    *
    * This method evaluates whether a position is eligible for operations that require
-   * unlocked liquidity, such as removing all liquidity or closing the position. It checks both
-   * permanent locks and time-based vesting schedules.
+   * unlocked liquidity, such as removing all liquidity or closing the position. It checks
+   * permanent locks, the inner vesting of the position and the given vesting accounts.
    *
    * @private
    * @param {PositionState} positionState - The current state of the position
@@ -1567,25 +1575,24 @@ export class CpAmm {
     vestings: Array<{ account: Address; vestingState: VestingState }>,
     currentPoint: bigint,
   ): { canUnlock: boolean; reason?: string } {
-    if (vestings.length > 0) {
-      // Check if permanently locked
-      if (this.isPermanentLockedPosition(positionState)) {
-        return {
-          canUnlock: false,
-          reason: "Position is permanently locked",
-        };
-      }
+    if (this.isPermanentLockedPosition(positionState)) {
+      return {
+        canUnlock: false,
+        reason: "Position is permanently locked",
+      };
+    }
 
-      // Check each vesting
-      // We expect that should have only one vesting per position
-      for (const vesting of vestings) {
-        if (!isVestingComplete(vesting.vestingState, currentPoint)) {
-          return {
-            canUnlock: false,
-            reason: "Position has incomplete vesting schedule",
-          };
-        }
-      }
+    const schedules = [
+      positionState,
+      ...vestings.map(({ vestingState }) => vestingState),
+    ];
+    if (
+      schedules.some((schedule) => !isVestingComplete(schedule, currentPoint))
+    ) {
+      return {
+        canUnlock: false,
+        reason: "Position has incomplete vesting schedule",
+      };
     }
 
     return { canUnlock: true };
@@ -2135,6 +2142,7 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     } = await this.prepareCreatePoolParams({
       pool,
@@ -2149,7 +2157,6 @@ export class CpAmm {
     });
 
     const programAccounts = await this.programAccounts();
-    const postInstruction: Instruction[] = [];
 
     if (isLockLiquidity) {
       const lockLiquidity =
@@ -2166,7 +2173,7 @@ export class CpAmm {
         signer: creator,
         permanentLockLiquidity: lockLiquidity,
       });
-      postInstruction.push(permanentLockIx);
+      postInstructions.push(permanentLockIx);
     }
 
     const initializePoolInstruction = withRemainingAccounts(
@@ -2202,7 +2209,7 @@ export class CpAmm {
       instructions: [
         ...preInstructions,
         initializePoolInstruction,
-        ...postInstruction,
+        ...postInstructions,
       ],
     };
   }
@@ -2262,6 +2269,7 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     } = await this.prepareCreatePoolParams({
       pool,
@@ -2277,7 +2285,6 @@ export class CpAmm {
     });
 
     const programAccounts = await this.programAccounts();
-    const postInstruction: Instruction[] = [];
 
     if (isLockLiquidity) {
       const lockLiquidity =
@@ -2293,7 +2300,7 @@ export class CpAmm {
         signer: creator,
         permanentLockLiquidity: lockLiquidity,
       });
-      postInstruction.push(permanentLockIx);
+      postInstructions.push(permanentLockIx);
     }
 
     const initializeCustomizablePoolInstruction = withRemainingAccounts(
@@ -2334,7 +2341,7 @@ export class CpAmm {
       instructions: [
         ...preInstructions,
         initializeCustomizablePoolInstruction,
-        ...postInstruction,
+        ...postInstructions,
       ],
       pool,
       position,
@@ -2400,6 +2407,7 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     } = await this.prepareCreatePoolParams({
       pool,
@@ -2414,7 +2422,6 @@ export class CpAmm {
     });
 
     const programAccounts = await this.programAccounts();
-    const postInstruction: Instruction[] = [];
 
     if (isLockLiquidity) {
       const lockLiquidity =
@@ -2430,7 +2437,7 @@ export class CpAmm {
         signer: creator,
         permanentLockLiquidity: lockLiquidity,
       });
-      postInstruction.push(permanentLockIx);
+      postInstructions.push(permanentLockIx);
     }
 
     const initializePoolWithDynamicConfigInstruction = withRemainingAccounts(
@@ -2473,7 +2480,7 @@ export class CpAmm {
       instructions: [
         ...preInstructions,
         initializePoolWithDynamicConfigInstruction,
-        ...postInstruction,
+        ...postInstructions,
       ],
       pool,
       position,
@@ -3395,24 +3402,18 @@ export class CpAmm {
       tokenBProgram,
     });
 
-    let positionBLiquidityDelta = positionBState.unlockedLiquidity;
+    // accumulate all liquidity delta of position b (unlocked + available vesting)
+    const positionBLiquidityDelta = [
+      positionBState,
+      ...positionBVestings.map(({ vestingState }) => vestingState),
+    ].reduce(
+      (total, schedule) =>
+        total + getAvailableVestingLiquidity(schedule, currentPoint),
+      positionBState.unlockedLiquidity,
+    );
+
     // 1. refresh vesting position B if vesting account provided
     if (positionBVestings.length > 0) {
-      // accumulate all liquidity delta of position b (unlocked + available vesting)
-      const totalAvailableVestingLiquidity = positionBVestings.reduce(
-        (total, position) => {
-          const available = getAvailableVestingLiquidity(
-            position.vestingState,
-            currentPoint,
-          );
-          return total + available;
-        },
-        0n,
-      );
-
-      positionBLiquidityDelta =
-        positionBLiquidityDelta + totalAvailableVestingLiquidity;
-
       const refreshVestingInstruction =
         await this.buildRefreshVestingInstruction({
           owner: owner.address,

@@ -333,6 +333,70 @@ describe("Delegate Position", () => {
     expect(after.unlockedLiquidity).toBeLessThan(before.unlockedLiquidity);
   });
 
+  it.each(["removeLiquidity", "removeAllLiquidity"] as const)(
+    "%s lets a delegate take the liquidity a vesting account releases",
+    async (method) => {
+      const { position, positionNftAccount } = await createUserPosition();
+      await addLiquidity(user, position);
+      const { unlockedLiquidity } = getPosition(svm, position);
+
+      const vesting = await generateKeyPairSigner();
+      const lockTx = await ammInstance.lockPosition({
+        owner: user,
+        payer: user,
+        pool,
+        position,
+        positionNftAccount,
+        vestingAccount: vesting,
+        cliffPoint: null,
+        periodFrequency: 1n,
+        cliffUnlockLiquidity: unlockedLiquidity / 2n,
+        liquidityPerPeriod: unlockedLiquidity / 20n,
+        numberOfPeriod: 10,
+        innerPosition: false,
+      });
+      await sendTransaction(svm, lockTx.instructions, user);
+      const grantTx = await grantPermission(
+        user,
+        position,
+        positionNftAccount,
+        delegate.address,
+        [PositionDelegatePermission.RemoveLiquidity],
+      );
+      await sendTransaction(svm, grantTx.instructions, user);
+      advanceTimeBy(svm, 60);
+
+      const [vestingInfo] =
+        await ammInstance.getAllVestingsByPosition(position);
+      const poolState = getPool(svm, pool);
+      const removeTx = await ammInstance[method]({
+        owner: delegate,
+        pool,
+        position,
+        positionNftAccount,
+        liquidityDelta: unlockedLiquidity,
+        tokenAAmountThreshold: 0n,
+        tokenBAmountThreshold: 0n,
+        tokenAMint: poolState.tokenAMint,
+        tokenBMint: poolState.tokenBMint,
+        tokenAVault: poolState.tokenAVault,
+        tokenBVault: poolState.tokenBVault,
+        tokenAProgram: getTokenProgram(poolState.tokenAFlag),
+        tokenBProgram: getTokenProgram(poolState.tokenBFlag),
+        vestings: [
+          { account: vestingInfo.publicKey, vestingState: vestingInfo.account },
+        ],
+        currentPoint: svm.getClock().unixTimestamp,
+      });
+      await sendTransaction(svm, removeTx.instructions, delegate);
+
+      const after = getPosition(svm, position);
+      expect(after.vestedLiquidity).toBe(0n);
+      expect(after.unlockedLiquidity).toBe(0n);
+      expect(svm.getAccount(vesting.address).exists).toBe(false);
+    },
+  );
+
   it("delegate with ClaimReward permission can claim reward", async () => {
     const { position, positionNft } = await createUserPosition();
     await addLiquidity(user, position);

@@ -19,6 +19,7 @@ import {
 import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import {
   TOKEN_2022_PROGRAM_ADDRESS,
+  fetchToken,
   getApproveInstruction,
 } from "@solana-program/token-2022";
 
@@ -594,6 +595,49 @@ export class CpAmm {
   }
 
   /**
+   * Gets the owner of the position NFT, who is not the signer when a delegate signs.
+   * @private
+   * @param positionNftAccount - The token account that holds the position NFT
+   * @returns The owner's address
+   */
+  private async fetchPositionOwner(
+    positionNftAccount: Address,
+  ): Promise<Address> {
+    const { data } = await fetchToken(this.rpc, positionNftAccount);
+    return data.owner;
+  }
+
+  /**
+   * Checks if a reward slot can still pay out to a position.
+   * @private
+   * @param poolState - The pool state
+   * @param positionState - The position state
+   * @param rewardIndex - The index of the reward slot
+   * @returns False when the slot is not initialized or can never yield anything again
+   */
+  private hasClaimableReward(
+    poolState: PoolState,
+    positionState: PositionState,
+    rewardIndex: number,
+  ): boolean {
+    const rewardInfo = poolState.rewardInfos[rewardIndex];
+    if (!rewardInfo.initialized) {
+      return false;
+    }
+
+    const positionReward = positionState.rewardInfos[rewardIndex];
+    const rewardFullySettled =
+      rewardInfo.rewardDurationEnd <= rewardInfo.lastUpdateTime;
+    const nothingToClaim =
+      positionReward.rewardPendings === 0n &&
+      bytesEqual(
+        positionReward.rewardPerTokenCheckpoint,
+        rewardInfo.rewardPerTokenStored,
+      );
+    return !(rewardFullySettled && nothingToClaim);
+  }
+
+  /**
    * Helper function that builds instructions to claim fees, remove liquidity, claim rewards, and close a position
    * @param {BuildLiquidatePositionInstructionParams} params - Parameters for liquidating a position
    * @returns {Promise<Instruction[]>} Array of instructions
@@ -665,33 +709,22 @@ export class CpAmm {
         tokenAProgram,
         tokenBProgram,
       });
-    instructions.push(removeAllLiquidityInstruction);
+    // the program rejects a removal from a position without liquidity
+    if (positionLiquidity(positionState) > 0n) {
+      instructions.push(removeAllLiquidityInstruction);
+    }
 
-    // 3. claim rewards from every initialized reward slot
+    // 3. claim rewards from every reward slot that can still pay out
     for (
       let rewardIndex = 0;
       rewardIndex < poolState.rewardInfos.length;
       rewardIndex++
     ) {
+      if (!this.hasClaimableReward(poolState, positionState, rewardIndex)) {
+        continue;
+      }
+
       const rewardInfo = poolState.rewardInfos[rewardIndex];
-      if (!rewardInfo.initialized) {
-        continue;
-      }
-
-      // skip the claim when the reward slot can never yield anything again
-      const positionReward = positionState.rewardInfos[rewardIndex];
-      const rewardFullySettled =
-        rewardInfo.rewardDurationEnd <= rewardInfo.lastUpdateTime;
-      const nothingToClaim =
-        positionReward.rewardPendings === 0n &&
-        bytesEqual(
-          positionReward.rewardPerTokenCheckpoint,
-          rewardInfo.rewardPerTokenStored,
-        );
-      if (rewardFullySettled && nothingToClaim) {
-        continue;
-      }
-
       const rewardTokenProgram = getTokenProgram(rewardInfo.rewardTokenFlag);
       const { ataPubkey: userRewardAccount, ix: createRewardAtaIx } =
         await getOrCreateATAInstruction(
@@ -1649,6 +1682,26 @@ export class CpAmm {
         ).amount
       : maxAmountTokenB;
 
+    // At an edge of the price range a deposit takes only one of the tokens.
+    if (collectFeeMode !== CollectFeeMode.Compounding) {
+      if (sqrtPrice === sqrtMinPrice) {
+        return getLiquidityDeltaFromAmountA(
+          actualAmountAIn,
+          sqrtPrice,
+          sqrtMaxPrice,
+          collectFeeMode,
+        );
+      }
+      if (sqrtPrice === sqrtMaxPrice) {
+        return getLiquidityDeltaFromAmountB(
+          actualAmountBIn,
+          sqrtMinPrice,
+          sqrtPrice,
+          collectFeeMode,
+        );
+      }
+    }
+
     const liquidityDeltaFromAmountA = getLiquidityDeltaFromAmountA(
       actualAmountAIn,
       sqrtPrice,
@@ -2275,7 +2328,9 @@ export class CpAmm {
       pool,
       tokenAMint,
       tokenBMint,
-      tokenAAmount,
+      // The program transfers at least 1 unit of each token.
+      tokenAAmount:
+        tokenAMint === NATIVE_MINT && tokenAAmount < 1n ? 1n : tokenAAmount,
       tokenBAmount:
         tokenBMint === NATIVE_MINT && tokenBAmount < 1n ? 1n : tokenBAmount,
       payer,
@@ -2793,7 +2848,7 @@ export class CpAmm {
     if (vestings.length > 0) {
       const refreshVestingInstruction =
         await this.buildRefreshVestingInstruction({
-          owner: owner.address,
+          owner: await this.fetchPositionOwner(positionNftAccount),
           position,
           positionNftAccount,
           pool,
@@ -2877,7 +2932,7 @@ export class CpAmm {
     if (vestings.length > 0) {
       const refreshVestingInstruction =
         await this.buildRefreshVestingInstruction({
-          owner: owner.address,
+          owner: await this.fetchPositionOwner(positionNftAccount),
           position,
           positionNftAccount,
           pool,
@@ -3289,14 +3344,14 @@ export class CpAmm {
       tokenBProgram,
     });
 
-    const initializedRewardMints = poolState.rewardInfos
-      .filter((rewardInfo) => rewardInfo.initialized)
+    const claimedRewardMints = poolState.rewardInfos
+      .filter((_, rewardIndex) =>
+        this.hasClaimableReward(poolState, positionState, rewardIndex),
+      )
       .map((rewardInfo) => rewardInfo.mint);
 
     const postInstructions: Instruction[] = [];
-    if (
-      [tokenAMint, tokenBMint, ...initializedRewardMints].includes(NATIVE_MINT)
-    ) {
+    if ([tokenAMint, tokenBMint, ...claimedRewardMints].includes(NATIVE_MINT)) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -3515,16 +3570,16 @@ export class CpAmm {
     const instructions = [
       ...preInstructions,
       ...liquidatePositionInstructions,
-      addLiquidityInstruction,
+      ...(positionBLiquidityDelta > 0n ? [addLiquidityInstruction] : []),
     ];
 
-    const initializedRewardMints = poolState.rewardInfos
-      .filter((rewardInfo) => rewardInfo.initialized)
+    const claimedRewardMints = poolState.rewardInfos
+      .filter((_, rewardIndex) =>
+        this.hasClaimableReward(poolState, positionBState, rewardIndex),
+      )
       .map((rewardInfo) => rewardInfo.mint);
 
-    if (
-      [tokenAMint, tokenBMint, ...initializedRewardMints].includes(NATIVE_MINT)
-    ) {
+    if ([tokenAMint, tokenBMint, ...claimedRewardMints].includes(NATIVE_MINT)) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       instructions.push(closeWrappedSOLIx);
     }
@@ -3735,6 +3790,7 @@ export class CpAmm {
     } = params;
 
     const preInstructions: Instruction[] = [];
+    const postInstructions: Instruction[] = [];
 
     const { ataPubkey: funderTokenAccount, ix: createFunderTokenAccountIx } =
       await getOrCreateATAInstruction(
@@ -3750,6 +3806,9 @@ export class CpAmm {
       const wrapSOLIx = wrapSOLInstruction(funder, funderTokenAccount, amount);
 
       preInstructions.push(...wrapSOLIx);
+
+      const closeWrappedSOLIx = await unwrapSOLInstruction(funder);
+      postInstructions.push(closeWrappedSOLIx);
     }
 
     const fundRewardInstruction = getFundRewardInstruction({
@@ -3765,7 +3824,13 @@ export class CpAmm {
       carryForward,
     });
 
-    return { instructions: [...preInstructions, fundRewardInstruction] };
+    return {
+      instructions: [
+        ...preInstructions,
+        fundRewardInstruction,
+        ...postInstructions,
+      ],
+    };
   }
 
   /**

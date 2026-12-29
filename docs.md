@@ -2276,6 +2276,7 @@ const { instructions } = await cpAmm.initializeAndFundReward({
 - The reward mint program is the token program of the reward mint
 - Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for operators only.
 - The carryForward parameter specifies whether to carry forward the reward
+- The SDK handles wrapping/unwrapping of SOL automatically
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported as a reward mint. Use SPL wrapped SOL (`NATIVE_MINT`)
 
 ---
@@ -2420,6 +2421,7 @@ const { instructions } = await cpAmm.fundReward({
 - The rewardIndex parameter specifies which reward token to fund
 - The carryForward parameter specifies whether to carry forward the reward
 - The amount parameter specifies the amount to fund
+- The SDK handles wrapping/unwrapping of SOL automatically
 
 ---
 

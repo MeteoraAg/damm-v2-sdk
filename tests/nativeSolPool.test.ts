@@ -15,6 +15,7 @@ import {
   CollectFeeMode,
   CpAmm,
   getBaseFeeParams,
+  getLiquidityDeltaFromAmountB,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   NATIVE_MINT,
@@ -141,6 +142,30 @@ describe("Pools with native SOL", () => {
     await sendTransaction(svm, instructions, payer);
 
     expect(getPool(svm, pool).liquidity).toBe(shared.liquidityDelta);
+    await expectWrappedSolClosed();
+  });
+
+  it("createCustomPool deposits only token B when token A is SOL", async () => {
+    const { tokenAMint: tokenBMint, tokenAAmount: tokenBAmount } = shared;
+    const { instructions, pool } = await ammInstance.createCustomPool({
+      ...shared,
+      ...customParams,
+      creator: creator.address,
+      tokenAMint: NATIVE_MINT,
+      tokenBMint,
+      tokenAAmount: 0n,
+      tokenBAmount,
+      initSqrtPrice: MAX_SQRT_PRICE,
+      liquidityDelta: getLiquidityDeltaFromAmountB(
+        tokenBAmount,
+        MIN_SQRT_PRICE,
+        MAX_SQRT_PRICE,
+        CollectFeeMode.BothToken,
+      ),
+    });
+    await sendTransaction(svm, instructions, payer);
+
+    expect(getPool(svm, pool).tokenBAmount).toBe(tokenBAmount);
     await expectWrappedSolClosed();
   });
 

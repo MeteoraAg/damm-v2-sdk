@@ -13,6 +13,13 @@ import Decimal from "decimal.js";
 import type { RewardInfo } from "../generated";
 import { CollectFeeMode, PoolState, PositionState, SwapMode } from "../types";
 
+// A rate can carry a fraction of a basis point, so the factor is scaled to an integer.
+const SLIPPAGE_SCALE = 1_000_000;
+
+const scaleByBps = (amount: bigint, bps: number): bigint =>
+  (amount * BigInt(Math.round(bps * SLIPPAGE_SCALE))) /
+  BigInt(BASIS_POINT_MAX * SLIPPAGE_SCALE);
+
 /**
  * It takes an amount and a slippage rate, and returns the maximum amount that can be received with
  * that slippage rate
@@ -22,8 +29,7 @@ import { CollectFeeMode, PoolState, PositionState, SwapMode } from "../types";
  * slippage rate.
  */
 export const getMaxAmountWithSlippage = (amount: bigint, rate: number) => {
-  const slippage = ((100 + rate) / 100) * BASIS_POINT_MAX;
-  return (amount * BigInt(Math.trunc(slippage))) / BigInt(BASIS_POINT_MAX);
+  return scaleByBps(amount, BASIS_POINT_MAX + rate * 100);
 };
 
 /**
@@ -46,12 +52,10 @@ export const getAmountWithSlippage = (
   if (slippageBps > 0) {
     if (swapMode === SwapMode.ExactOut) {
       // maximum amount in: amount * (10000 + slippageBps) / 10000
-      const slippageFactor = BigInt(Math.trunc(BASIS_POINT_MAX + slippageBps));
-      result = (amount * slippageFactor) / BigInt(BASIS_POINT_MAX);
+      result = scaleByBps(amount, BASIS_POINT_MAX + slippageBps);
     } else {
       // minimum amount out: amount * (10000 - slippageBps) / 10000
-      const slippageFactor = BigInt(Math.trunc(BASIS_POINT_MAX - slippageBps));
-      result = (amount * slippageFactor) / BigInt(BASIS_POINT_MAX);
+      result = scaleByBps(amount, BASIS_POINT_MAX - slippageBps);
     }
   } else {
     result = amount;

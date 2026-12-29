@@ -1,5 +1,8 @@
-import Decimal from "decimal.js";
+import DecimalJs from "decimal.js";
 import { AmountIsZeroError } from "../errors";
+
+// The formula subtracts close numbers, which loses digits at the default precision of 20.
+const Decimal = DecimalJs.clone({ precision: 80 });
 
 /**
  * Calculates the initial sqrt price

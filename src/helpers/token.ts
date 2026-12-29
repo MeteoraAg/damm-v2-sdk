@@ -4,7 +4,6 @@ import {
   fetchEncodedAccount,
   getBase58Decoder,
   getBase64Encoder,
-  isSome,
   type Address,
   type Base58EncodedBytes,
   type Base64EncodedBytes,
@@ -46,12 +45,9 @@ function decodeTokenAccount(data: Base64EncodedBytes) {
   );
 }
 
-// A token account's `amount` of 1 as a u64, and a `delegateOption` of Some as a u32.
+// A token account's `amount` of 1 as a u64.
 const AMOUNT_ONE = base58Decoder.decode(
   Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0),
-) as Base58EncodedBytes;
-const DELEGATE_SOME = base58Decoder.decode(
-  Uint8Array.of(1, 0, 0, 0),
 ) as Base58EncodedBytes;
 
 const ACCOUNT_TYPE_MINT = 1;
@@ -250,31 +246,18 @@ export async function getAllPositionNftAccountByDelegate(
   rpc: CpAmmRpc,
   delegate: Address,
 ): Promise<PositionNftAccount[]> {
-  const tokenAccountsRaw = await rpc
-    .getProgramAccounts(TOKEN_2022_PROGRAM_ADDRESS, {
-      encoding: "base64",
-      filters: [
-        {
-          memcmp: { offset: 76n, bytes: delegate, encoding: "base58" },
-        },
-        {
-          memcmp: { offset: 72n, bytes: DELEGATE_SOME, encoding: "base58" },
-        },
-        {
-          memcmp: { offset: 64n, bytes: AMOUNT_ONE, encoding: "base58" },
-        },
-      ],
-    })
+  const tokenAccounts = await rpc
+    .getTokenAccountsByDelegate(
+      delegate,
+      { programId: TOKEN_2022_PROGRAM_ADDRESS },
+      { encoding: "base64" },
+    )
     .send();
 
   const delegatedPositionNftAccount: PositionNftAccount[] = [];
-  for (const { account, pubkey } of tokenAccountsRaw) {
+  for (const { account, pubkey } of tokenAccounts.value) {
     const tokenAccountData = decodeTokenAccount(account.data[0]);
-    if (
-      isSome(tokenAccountData.delegate) &&
-      tokenAccountData.delegate.value === delegate &&
-      tokenAccountData.amount === 1n
-    ) {
+    if (tokenAccountData.amount === 1n) {
       delegatedPositionNftAccount.push({
         positionNft: tokenAccountData.mint,
         positionNftAccount: pubkey,

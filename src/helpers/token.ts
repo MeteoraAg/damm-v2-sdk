@@ -8,7 +8,9 @@ import {
   type Base58EncodedBytes,
   type Base64EncodedBytes,
   type EncodedAccount,
+  type GetTokenAccountsByDelegateApi,
   type Instruction,
+  type Rpc,
   type TransactionSigner,
 } from "@solana/kit";
 import { getTransferSolInstruction } from "@solana-program/system";
@@ -246,7 +248,10 @@ export async function getAllPositionNftAccountByDelegate(
   rpc: CpAmmRpc,
   delegate: Address,
 ): Promise<PositionNftAccount[]> {
-  const tokenAccounts = await rpc
+  // Not part of CpAmmRpc, so a caller's own RPC type does not have to list it
+  const tokenAccounts = await (
+    rpc as CpAmmRpc & Rpc<GetTokenAccountsByDelegateApi>
+  )
     .getTokenAccountsByDelegate(
       delegate,
       { programId: TOKEN_2022_PROGRAM_ADDRESS },

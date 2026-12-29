@@ -145,7 +145,6 @@ import {
   calculateTransferFeeExcludedAmount,
   calculateTransferFeeIncludedAmount,
   getAvailableVestingLiquidity,
-  isVestingComplete,
   getAllPositionNftAccountByDelegate,
   getAllPositionNftAccountByOwner,
   offsetBasedFilter,
@@ -690,27 +689,26 @@ export class CpAmm {
 
     instructions.push(claimPositionFeeInstruction);
 
-    // 2. remove all liquidity
-    const removeAllLiquidityInstruction =
-      await this.buildRemoveAllLiquidityInstruction({
-        poolAuthority,
-        owner,
-        pool,
-        position,
-        positionNftAccount,
-        tokenAAccount,
-        tokenBAccount,
-        tokenAAmountThreshold,
-        tokenBAmountThreshold,
-        tokenAMint,
-        tokenBMint,
-        tokenAVault,
-        tokenBVault,
-        tokenAProgram,
-        tokenBProgram,
-      });
-    // the program rejects a removal from a position without liquidity
+    // 2. remove all liquidity, the program rejects a removal from a position without any
     if (positionLiquidity(positionState) > 0n) {
+      const removeAllLiquidityInstruction =
+        await this.buildRemoveAllLiquidityInstruction({
+          poolAuthority,
+          owner,
+          pool,
+          position,
+          positionNftAccount,
+          tokenAAccount,
+          tokenBAccount,
+          tokenAAmountThreshold,
+          tokenBAmountThreshold,
+          tokenAMint,
+          tokenBMint,
+          tokenAVault,
+          tokenBVault,
+          tokenAProgram,
+          tokenBProgram,
+        });
       instructions.push(removeAllLiquidityInstruction);
     }
 
@@ -1585,8 +1583,8 @@ export class CpAmm {
    * Checks if a position can be unlocked based on its locking state and vesting schedules.
    *
    * This method evaluates whether a position is eligible for operations that require
-   * unlocked liquidity, such as removing all liquidity or closing the position. It checks
-   * permanent locks, the inner vesting of the position and the given vesting accounts.
+   * unlocked liquidity, such as removing all liquidity or closing the position. It checks both
+   * permanent locks and time-based vesting schedules.
    *
    * @private
    * @param {PositionState} positionState - The current state of the position
@@ -1609,13 +1607,16 @@ export class CpAmm {
       };
     }
 
-    const schedules = [
+    // vestedLiquidity also counts the vesting accounts missing from `vestings`
+    const releasableLiquidity = [
       positionState,
       ...vestings.map(({ vestingState }) => vestingState),
-    ];
-    if (
-      schedules.some((schedule) => !isVestingComplete(schedule, currentPoint))
-    ) {
+    ].reduce(
+      (total, schedule) =>
+        total + getAvailableVestingLiquidity(schedule, currentPoint),
+      0n,
+    );
+    if (releasableLiquidity < positionState.vestedLiquidity) {
       return {
         canUnlock: false,
         reason: "Position has incomplete vesting schedule",
@@ -3435,15 +3436,7 @@ export class CpAmm {
       tokenBProgram,
     });
 
-    // accumulate all liquidity delta of position b (unlocked + available vesting)
-    const positionBLiquidityDelta = [
-      positionBState,
-      ...positionBVestings.map(({ vestingState }) => vestingState),
-    ].reduce(
-      (total, schedule) =>
-        total + getAvailableVestingLiquidity(schedule, currentPoint),
-      positionBState.unlockedLiquidity,
-    );
+    const positionBLiquidityDelta = positionLiquidity(positionBState);
 
     // 1. refresh vesting position B if vesting account provided
     if (positionBVestings.length > 0) {

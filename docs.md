@@ -1764,7 +1764,7 @@ const { instructions } = await cpAmm.removeAllLiquidityAndClosePosition({
   3. Claims pending rewards from initialized reward slots
   4. Closes the position and returns the rent
 - The position must be completely unlocked
-- The function throws if the position is permanently locked, or if its inner vesting or one of `vestings` is not complete
+- The function throws if the position is permanently locked or still vesting, or if `vestings` leaves out a vesting account of the position
 - This is more gas-efficient than doing these operations separately
 - If there are vesting schedules, they must be refreshed before closing the position
 
@@ -1847,7 +1847,7 @@ const { instructions } = await cpAmm.mergePosition({
   4. Closes the source position
   5. Adds the removed liquidity to the target position
 - Both positions must be owned by the same wallet
-- The source position must be completely unlocked. The function throws if it is permanently locked, or if its inner vesting or one of `positionBVestings` is not complete
+- The source position must be completely unlocked. The function throws if it is permanently locked or still vesting, or if `positionBVestings` leaves out one of its vesting accounts
 - This is more gas-efficient than performing these operations separately
 - Set appropriate thresholds to protect against slippage for both add and remove operations
 
@@ -2282,7 +2282,7 @@ const { instructions } = await cpAmm.initializeAndFundReward({
 - The reward mint program is the token program of the reward mint
 - Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for operators only.
 - The carryForward parameter specifies whether to carry forward the reward
-- The SDK handles wrapping/unwrapping of SOL automatically
+- With a SOL reward, the funder's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported as a reward mint. Use SPL wrapped SOL (`NATIVE_MINT`)
 
 ---
@@ -2427,7 +2427,7 @@ const { instructions } = await cpAmm.fundReward({
 - The rewardIndex parameter specifies which reward token to fund
 - The carryForward parameter specifies whether to carry forward the reward
 - The amount parameter specifies the amount to fund
-- The SDK handles wrapping/unwrapping of SOL automatically
+- With a SOL reward, the funder's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 
 ---
 
@@ -3624,8 +3624,8 @@ if (canUnlock) {
 **Notes**
 
 - Returns `{ canUnlock: false, reason: "Position is permanently locked" }` if the position has permanently locked liquidity
-- Returns `{ canUnlock: false, reason: "Position has incomplete vesting schedule" }` if the inner vesting of the position or one of `vestings` is still active
-- Returns `{ canUnlock: true }` otherwise. Pass every vesting account of the position, because the function only checks the ones it is given
+- Returns `{ canUnlock: false, reason: "Position has incomplete vesting schedule" }` if the position is still vesting, or if `vestings` leaves out one of its vesting accounts
+- Returns `{ canUnlock: true }` otherwise
 
 ---
 
@@ -3787,14 +3787,14 @@ Checks if a vesting schedule is ready for full release.
 
 ```typescript
 function isVestingComplete(
-  vestingData: Pick<VestingState, "innerVesting">,
+  vestingData: VestingState,
   currentPoint: bigint,
 ): boolean;
 ```
 
 **Parameters**
 
-- `vestingData`: The vesting account state, or the position state for its inner vesting
+- `vestingData`: The vesting account state data
 - `currentPoint`: Current timestamp or slot number
 
 **Returns**
@@ -3806,10 +3806,7 @@ Boolean indicating whether the vesting schedule is complete and all liquidity ca
 ```typescript
 const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
 if (vestings.length > 0) {
-  const isComplete = isVestingComplete(
-    vestings[0].account,
-    BigInt(Math.floor(Date.now() / 1000)),
-  ); // timestamp pool
+  const isComplete = isVestingComplete(vestings[0].account, BigInt(Math.floor(Date.now() / 1000))); // timestamp pool
   if (isComplete) {
     console.log("Vesting schedule is complete, all liquidity can be released");
   } else {
@@ -4606,9 +4603,7 @@ interface BorshFeeMarketCapScheduler {
 
 ```typescript
 // Decode from EvtInitializePool event
-const decoded = decodeFeeMarketCapSchedulerParams(
-  eventData.poolFees.baseFee.data,
-);
+const decoded = decodeFeeMarketCapSchedulerParams(eventData.poolFees.baseFee.data);
 console.log(`Starting Fee: ${decoded.cliffFeeNumerator.toString()}`);
 console.log(`Sqrt Price Step: ${decoded.sqrtPriceStepBps} bps`);
 ```

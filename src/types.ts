@@ -6,7 +6,6 @@ import type {
   GetMultipleAccountsApi,
   GetProgramAccountsApi,
   GetSlotApi,
-  GetTokenAccountsByDelegateApi,
   GetTokenAccountsByOwnerApi,
   Instruction,
   Rpc,
@@ -38,7 +37,6 @@ export type CpAmmRpc = Rpc<
     GetMultipleAccountsApi &
     GetProgramAccountsApi &
     GetSlotApi &
-    GetTokenAccountsByDelegateApi &
     GetTokenAccountsByOwnerApi
 >;
 

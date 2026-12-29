@@ -10,6 +10,7 @@ import {
   derivePositionAddress,
   derivePositionNftAccount,
   U64_MAX,
+  type VestingState,
 } from "../src";
 import {
   advanceTimeBy,
@@ -57,8 +58,8 @@ describe("Position locks", () => {
 
   const now = () => svm.getClock().unixTimestamp;
 
-  /** Locks half of the position in its inner vesting, which starts now. */
-  async function lockHalf() {
+  /** Locks half of the position from now on, in its inner vesting or in a vesting account. */
+  async function lockHalf(vestingAccount?: KeyPairSigner) {
     const liquidityPerPeriod =
       getPosition(svm, position).unlockedLiquidity /
       2n /
@@ -74,12 +75,16 @@ describe("Position locks", () => {
       cliffUnlockLiquidity: 0n,
       liquidityPerPeriod,
       numberOfPeriod: NUMBER_OF_PERIOD,
-      innerPosition: true,
+      ...(vestingAccount
+        ? { vestingAccount, innerPosition: false }
+        : { innerPosition: true }),
     });
     await sendTransaction(svm, instructions, creator);
   }
 
-  const closePosition = async () =>
+  const closePosition = async (
+    vestings: { account: Address; vestingState: VestingState }[] = [],
+  ) =>
     ammInstance.removeAllLiquidityAndClosePosition({
       owner: creator,
       position,
@@ -88,7 +93,7 @@ describe("Position locks", () => {
       poolState: getPool(svm, pool),
       tokenAAmountThreshold: 0n,
       tokenBAmountThreshold: 0n,
-      vestings: [],
+      vestings,
       currentPoint: now(),
     });
 
@@ -129,6 +134,23 @@ describe("Position locks", () => {
       ammInstance.canUnlockPosition(getPosition(svm, position), [], now()),
     ).toEqual({ canUnlock: true });
     await sendTransaction(svm, (await closePosition()).instructions, creator);
+    expect(svm.getAccount(position).exists).toBe(false);
+  });
+
+  it("a vesting account that is left out holds the position", async () => {
+    await lockHalf(await generateKeyPairSigner());
+    advanceTimeBy(svm, Number(PERIOD_FREQUENCY) * NUMBER_OF_PERIOD);
+
+    await expect(closePosition()).rejects.toThrow(
+      "Cannot remove liquidity: Position has incomplete vesting schedule",
+    );
+
+    const [{ publicKey, account }] =
+      await ammInstance.getAllVestingsByPosition(position);
+    const { instructions } = await closePosition([
+      { account: publicKey, vestingState: account },
+    ]);
+    await sendTransaction(svm, instructions, creator);
     expect(svm.getAccount(position).exists).toBe(false);
   });
 

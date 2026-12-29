@@ -2,12 +2,12 @@ import { VestingState } from "../types";
 
 /**
  * Checks if a vesting schedule is ready for full release
- * @param vestingData The vesting account data, or the position data for its inner vesting
+ * @param vestingData The vesting account data
  * @param currentPoint Current timestamp or slot
  * @returns True if the vesting is complete and all liquidity can be released
  */
 export function isVestingComplete(
-  vestingData: Pick<VestingState, "innerVesting">,
+  vestingData: VestingState,
   currentPoint: bigint,
 ): boolean {
   const cliffPoint = vestingData.innerVesting.cliffPoint;

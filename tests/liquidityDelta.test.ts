@@ -69,4 +69,27 @@ describe("Liquidity delta", () => {
     expect(initSqrtPrice).toBeGreaterThan(minSqrtPrice);
     expect(initSqrtPrice).toBeLessThan(maxSqrtPrice);
   });
+
+  it("preparePoolCreationParams uses only token A when the price rounds to the minimum", () => {
+    const tokenAAmount = 10n ** 18n;
+    const minSqrtPrice = Q64 * 10n;
+    const maxSqrtPrice = Q64 * 20n;
+    expect(
+      ammInstance.preparePoolCreationParams({
+        tokenAAmount,
+        tokenBAmount: 1n,
+        minSqrtPrice,
+        maxSqrtPrice,
+        collectFeeMode,
+      }),
+    ).toEqual({
+      initSqrtPrice: minSqrtPrice,
+      liquidityDelta: getLiquidityDeltaFromAmountA(
+        tokenAAmount,
+        minSqrtPrice,
+        maxSqrtPrice,
+        collectFeeMode,
+      ),
+    });
+  });
 });

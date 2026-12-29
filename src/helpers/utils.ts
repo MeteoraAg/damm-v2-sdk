@@ -24,7 +24,7 @@ const scaleByBps = (amount: bigint, bps: number): bigint =>
  * It takes an amount and a slippage rate, and returns the maximum amount that can be received with
  * that slippage rate
  * @param {bigint} amount - The amount of tokens you want to buy.
- * @param {number} rate - The maximum percentage of slippage you're willing to accept. (Max to 2 decimal place)
+ * @param {number} rate - The maximum percentage of slippage you're willing to accept.
  * @returns The maximum amount of tokens that can be bought with the given amount of ETH, given the
  * slippage rate.
  */

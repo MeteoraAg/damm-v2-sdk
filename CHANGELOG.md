@@ -18,10 +18,10 @@ All notable changes to this project will be documented in this file.
 - `getLiquidityDelta` uses only token A at the minimum price of the range and only token B at the maximum price. It threw `RangeError: Division by zero` before, and so did `mergePosition`.
 - `removeAllLiquidityAndClosePosition` and `mergePosition` accept a position without liquidity, and a position that has already claimed the whole of a finished SOL reward in a pool without SOL. The transaction failed before.
 - `removeLiquidity` and `removeAllLiquidity` accept `vestings` when a delegate signs. The transaction failed before.
-- `getPositionsByDelegate`, `getPositionsByDelegateAndTokenMint` and `getDelegatePositionByPool` look up the position NFTs with `getTokenAccountsByDelegate`. They scanned the whole Token 2022 program before, which many RPCs refuse. The `CpAmmRpc` type includes that method, which an RPC from `createSolanaRpc` has.
-- `getMaxAmountWithSlippage`, `getAmountWithSlippage` and the `slippage` of `getQuote` and `getQuote2` are exact, also for a fraction of a basis point. A rate of `0.5` in `getMaxAmountWithSlippage` allowed 0.49% before.
+- `getPositionsByDelegate`, `getPositionsByDelegateAndTokenMint` and `getDelegatePositionByPool` look up the position NFTs with `getTokenAccountsByDelegate`. They used `getProgramAccounts` on the Token 2022 program before, which many RPCs refuse. The RPC has to support `getTokenAccountsByDelegate`, and the `CpAmmRpc` type includes it.
+- `getMaxAmountWithSlippage`, `getAmountWithSlippage` and the `slippage` of `getQuote` and `getQuote2` apply the full rate, also for a fraction of a basis point, and round the result down. A rate of `0.5` in `getMaxAmountWithSlippage` allowed 0.49% before.
 - `bpsToFeeNumerator` is exact for a fraction of a basis point. It returned `409999n` for `4.1` before.
-- `preparePoolCreationParams` keeps the initial price inside a narrow price range for very uneven amounts. The price could be above the maximum before.
+- `preparePoolCreationParams` keeps the initial price inside a narrow price range for very uneven amounts, and uses only one of the tokens when the price is the minimum or the maximum. The price could be above the maximum before, or the function threw `RangeError: Division by zero`.
 
 ## damm_v2_sdk [2.0.1]
 

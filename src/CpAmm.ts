@@ -2101,22 +2101,6 @@ export class CpAmm {
       throw new Error("Invalid input amount");
     }
 
-    const actualAmountAIn = tokenAInfo
-      ? calculateTransferFeeExcludedAmount(
-          tokenAAmount,
-          tokenAInfo.mint,
-          tokenAInfo.currentEpoch,
-        ).amount
-      : tokenAAmount;
-
-    const actualAmountBIn = tokenBInfo
-      ? calculateTransferFeeExcludedAmount(
-          tokenBAmount,
-          tokenBInfo.mint,
-          tokenBInfo.currentEpoch,
-        ).amount
-      : tokenBAmount;
-
     const initSqrtPrice = calculateInitSqrtPrice(
       tokenAAmount,
       tokenBAmount,
@@ -2124,24 +2108,16 @@ export class CpAmm {
       maxSqrtPrice,
     );
 
-    const liquidityDeltaFromAmountA = getLiquidityDeltaFromAmountA(
-      actualAmountAIn,
-      initSqrtPrice,
-      maxSqrtPrice,
+    const liquidityDelta = this.getLiquidityDelta({
+      maxAmountTokenA: tokenAAmount,
+      maxAmountTokenB: tokenBAmount,
+      sqrtPrice: initSqrtPrice,
+      sqrtMinPrice: minSqrtPrice,
+      sqrtMaxPrice: maxSqrtPrice,
+      tokenAInfo,
+      tokenBInfo,
       collectFeeMode,
-    );
-
-    const liquidityDeltaFromAmountB = getLiquidityDeltaFromAmountB(
-      actualAmountBIn,
-      minSqrtPrice,
-      initSqrtPrice,
-      collectFeeMode,
-    );
-
-    const liquidityDelta =
-      liquidityDeltaFromAmountA < liquidityDeltaFromAmountB
-        ? liquidityDeltaFromAmountA
-        : liquidityDeltaFromAmountB;
+    });
 
     return {
       initSqrtPrice,
@@ -3400,8 +3376,8 @@ export class CpAmm {
    * 1. Claims fees from the source position
    * 2. Removes all liquidity from the source position
    * 3. Claims pending rewards of the source position from initialized reward slots
-   * 4. Adds that liquidity to the target position
-   * 5. Closes the source position
+   * 4. Closes the source position
+   * 5. Adds the removed liquidity to the target position
    *
    * @param {MergePositionParams} params - Parameters for merging positions
    * @returns {TxBuilder} Transaction builder with all required instructions

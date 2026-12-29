@@ -427,7 +427,7 @@ const { instructions } = await cpAmm.createPool({
 **Notes**
 
 - At least one token amount must be greater than zero
-- Native SOL is wrapped before the pool is created, and the payer's wrapped SOL left over is unwrapped after
+- Native SOL is wrapped before the pool is created. The payer's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - The `config` parameter should be a valid configuration account
 - Private configs may set `ConfigPermission.CreatePoolWithoutMintValidation` to skip both the permissionless Token-2022 extension check and the token-badge check. Token-2022 wrapped SOL is still rejected
@@ -587,7 +587,7 @@ const { instructions, pool, position } = await cpAmm.createCustomPool({
 **Notes**
 
 - Use this function instead of `createPool` when you need custom fee structures
-- Native SOL is wrapped before the pool is created, and the payer's wrapped SOL left over is unwrapped after
+- Native SOL is wrapped before the pool is created. The payer's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Use `preparePoolCreationParams` to calculate proper `initSqrtPrice` and `liquidityDelta`
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - For each mint, the SDK passes its access-registry token badge when one exists, else its legacy cp-amm token badge
@@ -711,7 +711,7 @@ const { instructions, pool, position } =
 
 **Notes**
 
-- Native SOL is wrapped before the pool is created, and the payer's wrapped SOL left over is unwrapped after
+- Native SOL is wrapped before the pool is created. The payer's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - Private configs may set `ConfigPermission.CreatePoolWithoutMintValidation` to skip token-badge mint checks. Token-2022 wrapped SOL is still rejected
 - For each mint, the SDK passes its access-registry token badge when one exists, else its legacy cp-amm token badge
@@ -1840,8 +1840,8 @@ const { instructions } = await cpAmm.mergePosition({
   1. Claims any accumulated fees from the source position
   2. Removes all liquidity from the source position
   3. Claims pending rewards of the source position from initialized reward slots
-  4. Adds the liquidity to the target position
-  5. Closes the source position
+  4. Closes the source position
+  5. Adds the removed liquidity to the target position
 - Both positions must be owned by the same wallet
 - The source position must be completely unlocked. The function throws if it is permanently locked, or if its inner vesting or one of `positionBVestings` is not complete
 - This is more gas-efficient than performing these operations separately
@@ -3405,6 +3405,10 @@ const delegatedPositions = await cpAmm.getDelegatePositionByPool(
 console.log(`Delegate has ${delegatedPositions.length} positions in this pool`);
 ```
 
+**Notes**
+
+- The RPC has to support `getTokenAccountsByDelegate`
+
 ---
 
 ### getPositionsByDelegate
@@ -3431,6 +3435,10 @@ Array of delegated positions already sorted by liquidity.
 const positions = await cpAmm.getPositionsByDelegate(delegateAddress);
 console.log(`Delegate has ${positions.length} total positions`);
 ```
+
+**Notes**
+
+- The RPC has to support `getTokenAccountsByDelegate`
 
 ---
 
@@ -3461,6 +3469,10 @@ const positions = await cpAmm.getPositionsByDelegateAndTokenMint(
   tokenMint,
 );
 ```
+
+**Notes**
+
+- The RPC has to support `getTokenAccountsByDelegate`
 
 ---
 
@@ -3911,7 +3923,7 @@ console.log(`Maximum amount with slippage: ${maxAmount.toString()}`);
 - Used when you need to calculate the upper bound of an amount with slippage tolerance
 - Formula: amount \* (100 + rate) / 100
 - Common use case: Setting a maximum deposit amount when adding liquidity
-- Slippage rate is expressed as a percentage and supports up to 2 decimal places
+- Slippage rate is expressed as a percentage and can have more than 2 decimal places. The result is rounded down
 
 ---
 

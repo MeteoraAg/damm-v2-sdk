@@ -355,6 +355,7 @@ export type RemoveLiquidityParams = {
     vestingState: VestingState;
   }>;
   currentPoint: bigint;
+  receiver?: Address;
 };
 
 export type RemoveAllLiquidityParams = Omit<
@@ -732,6 +733,7 @@ export type ClaimRewardParams = {
   rewardIndex: number;
   isSkipReward: boolean;
   feePayer?: TransactionSigner;
+  receiver?: Address;
 };
 
 export type RefreshVestingParams = {

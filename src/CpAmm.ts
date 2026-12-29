@@ -901,7 +901,7 @@ export class CpAmm {
       tokenBMint,
       tokenAProgram,
       tokenBProgram,
-      receiver,
+      receiver = owner.address,
       tempWSolAccount,
     } = params;
 
@@ -909,21 +909,15 @@ export class CpAmm {
     const tokenBIsSOL = tokenBMint === NATIVE_MINT;
     const hasSolToken = tokenAIsSOL || tokenBIsSOL;
 
-    const wSolOwner = tempWSolAccount ?? owner;
+    const wSolOwner = tempWSolAccount?.address ?? receiver;
 
     const preInstructions: Instruction[] = [];
     const postInstructions: Instruction[] = [];
     let tokenAAccount: Address;
     let tokenBAccount: Address;
 
-    if (receiver && hasSolToken && !tempWSolAccount) {
-      throw new Error(
-        "tempWSolAccount is required when receiver is set and a token is native SOL",
-      );
-    }
-    const tokenOwner = receiver ?? owner.address;
-    const tokenAOwner = tokenAIsSOL ? wSolOwner.address : tokenOwner;
-    const tokenBOwner = tokenBIsSOL ? wSolOwner.address : tokenOwner;
+    const tokenAOwner = tokenAIsSOL ? wSolOwner : receiver;
+    const tokenBOwner = tokenBIsSOL ? wSolOwner : receiver;
 
     const { tokenAAta, tokenBAta, instructions } =
       await this.prepareTokenAccounts({
@@ -940,10 +934,10 @@ export class CpAmm {
     tokenBAccount = tokenBAta;
     preInstructions.push(...instructions);
 
-    if (hasSolToken) {
+    if (hasSolToken && (tempWSolAccount || receiver === owner.address)) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(
-        wSolOwner,
-        receiver ?? owner.address,
+        tempWSolAccount ?? owner,
+        receiver,
       );
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -2799,6 +2793,7 @@ export class CpAmm {
       tokenAProgram,
       tokenBProgram,
       vestings,
+      receiver = owner.address,
     } = params;
 
     const {
@@ -2807,8 +2802,8 @@ export class CpAmm {
       instructions: preInstructions,
     } = await this.prepareTokenAccounts({
       payer: owner,
-      tokenAOwner: owner.address,
-      tokenBOwner: owner.address,
+      tokenAOwner: receiver,
+      tokenBOwner: receiver,
       tokenAMint,
       tokenBMint,
       tokenAProgram,
@@ -2816,7 +2811,10 @@ export class CpAmm {
     });
 
     const postInstructions: Instruction[] = [];
-    if ([tokenAMint, tokenBMint].includes(NATIVE_MINT)) {
+    if (
+      receiver === owner.address &&
+      [tokenAMint, tokenBMint].includes(NATIVE_MINT)
+    ) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -2883,6 +2881,7 @@ export class CpAmm {
       tokenAProgram,
       tokenBProgram,
       vestings,
+      receiver = owner.address,
     } = params;
 
     const {
@@ -2891,8 +2890,8 @@ export class CpAmm {
       instructions: preInstructions,
     } = await this.prepareTokenAccounts({
       payer: owner,
-      tokenAOwner: owner.address,
-      tokenBOwner: owner.address,
+      tokenAOwner: receiver,
+      tokenBOwner: receiver,
       tokenAMint,
       tokenBMint,
       tokenAProgram,
@@ -2900,7 +2899,10 @@ export class CpAmm {
     });
 
     const postInstructions: Instruction[] = [];
-    if ([tokenAMint, tokenBMint].includes(NATIVE_MINT)) {
+    if (
+      receiver === owner.address &&
+      [tokenAMint, tokenBMint].includes(NATIVE_MINT)
+    ) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -4076,6 +4078,7 @@ export class CpAmm {
       poolState,
       positionState,
       isSkipReward,
+      receiver = user.address,
     } = params;
 
     const rewardInfo = poolState.rewardInfos[rewardIndex];
@@ -4086,13 +4089,13 @@ export class CpAmm {
     const { ataPubkey: userTokenAccount, ix: createUserTokenAccountIx } =
       await getOrCreateATAInstruction(
         rewardInfo.mint,
-        user.address,
+        receiver,
         feePayer ?? user,
         tokenProgram,
       );
     preInstructions.push(createUserTokenAccountIx);
 
-    if (rewardInfo.mint === NATIVE_MINT) {
+    if (rewardInfo.mint === NATIVE_MINT && receiver === user.address) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(user);
       postInstructions.push(closeWrappedSOLIx);
     }

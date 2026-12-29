@@ -4,8 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## damm_v2_sdk [2.0.2]
 
+### Added
+
+- `removeLiquidity`, `removeAllLiquidity` and `claimReward` take an optional `receiver`. A delegate with only a `ToOwner` permission sets it to the position owner, whose token accounts the program requires. The transaction failed before.
+
 ### Changed
 
+- `claimPositionFee` with a `receiver` in a SOL pool no longer requires `tempWSolAccount`. Without it, the receiver gets wrapped SOL, which a delegate with only the `ClaimPositionFeeToOwner` permission needs.
 - `isVestingComplete` and `getAvailableVestingLiquidity` also take a position state, for its inner vesting.
 
 ### Fixed

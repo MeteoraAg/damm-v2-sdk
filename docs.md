@@ -1572,6 +1572,7 @@ interface RemoveLiquidityParams {
   tokenBProgram: Address; // Token program for token B
   vestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts to refresh
   currentPoint: bigint; // Current timestamp or slot number for vesting calculations
+  receiver?: Address; // Wallet that receives the tokens. Default is owner
 }
 ```
 
@@ -1624,6 +1625,7 @@ const { instructions } = await cpAmm.removeLiquidity({
 - Token accounts are created automatically if they don't exist
 - Set appropriate thresholds to protect against slippage
 - Removing all liquidity doesn't close the position
+- A delegate with only the `RemoveLiquidityToOwner` permission has to set `receiver` to the position owner. SOL stays wrapped for a `receiver` other than `owner`
 
 ---
 
@@ -1655,6 +1657,7 @@ interface RemoveAllLiquidityParams {
   tokenBProgram: Address; // Token program for token B
   vestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts to refresh if position has vesting lock
   currentPoint: bigint; // Current timestamp or slot number for vesting calculations
+  receiver?: Address; // Wallet that receives the tokens. Default is owner
 }
 ```
 
@@ -1692,6 +1695,7 @@ const { instructions } = await cpAmm.removeAllLiquidity({
 - The position remains open after removing all liquidity
 - You can't remove locked liquidity (use `refreshVesting` first if needed)
 - The SDK handles wrapping/unwrapping of SOL automatically
+- A delegate with only the `RemoveLiquidityToOwner` permission has to set `receiver` to the position owner. SOL stays wrapped for a `receiver` other than `owner`
 
 ---
 
@@ -2067,7 +2071,7 @@ interface ClaimPositionFeeParams {
   tokenBProgram: Address; // Token program for token B
   receiver?: Address; // the wallet that will receive the fees (optional)
   feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is position's owner
-  tempWSolAccount?: TransactionSigner; // temporary wallet that holds the wrapped SOL, required when receiver is set and a token is native SOL
+  tempWSolAccount?: TransactionSigner; // temporary wallet that unwraps SOL for the receiver. Without it, a receiver other than owner gets wrapped SOL
 }
 ```
 
@@ -2101,6 +2105,7 @@ const { instructions } = await cpAmm.claimPositionFee({
 - Fees are earned in both token A and token B, or only in token B for `OnlyB` and `Compounding` pools, based on the amount of liquidity provided
 - Fees accumulate over time and should be claimed periodically
 - The SDK handles wrapping/unwrapping of SOL automatically
+- A delegate with only the `ClaimPositionFeeToOwner` permission has to set `receiver` to the position owner and leave out `tempWSolAccount`
 
 ### claimPositionFee2
 
@@ -2159,6 +2164,7 @@ const { instructions } = await cpAmm.claimPositionFee2({
 
 - Fees are collected when trades occur in the pool
 - The position owner or a delegate with a claim fee permission can claim fees
+- In a SOL pool, a delegate with only the `ClaimPositionFeeToOwner` permission has to use `claimPositionFee`
 - Fees are sent to the receiver address. With native SOL, the owner's whole wrapped SOL balance goes to the receiver too
 - Fees are earned in both token A and token B, or only in token B for `OnlyB` and `Compounding` pools, based on the amount of liquidity provided
 - The SDK handles wrapping/unwrapping of SOL automatically
@@ -2447,6 +2453,7 @@ interface ClaimRewardParams {
   rewardIndex: number; // Index of the reward to claim
   isSkipReward: boolean; // Forfeit the pending reward when the reward vault is frozen
   feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is user
+  receiver?: Address; // Wallet that receives the reward. Default is user
 }
 ```
 
@@ -2479,6 +2486,7 @@ const { instructions } = await cpAmm.claimReward({
 - The rewardIndex parameter specifies which reward token to claim
 - Rewards accrue based on the amount of liquidity provided and duration
 - The position owner or a delegate with a claim reward permission can claim rewards
+- A delegate with only the `ClaimRewardToOwner` permission has to set `receiver` to the position owner. SOL stays wrapped for a `receiver` other than `user`
 - The SDK handles wrapping/unwrapping of SOL automatically
 
 ---
@@ -3798,7 +3806,10 @@ Boolean indicating whether the vesting schedule is complete and all liquidity ca
 ```typescript
 const vestings = await cpAmm.getAllVestingsByPosition(positionAddress);
 if (vestings.length > 0) {
-  const isComplete = isVestingComplete(vestings[0].account, BigInt(Math.floor(Date.now() / 1000))); // timestamp pool
+  const isComplete = isVestingComplete(
+    vestings[0].account,
+    BigInt(Math.floor(Date.now() / 1000)),
+  ); // timestamp pool
   if (isComplete) {
     console.log("Vesting schedule is complete, all liquidity can be released");
   } else {
@@ -4595,7 +4606,9 @@ interface BorshFeeMarketCapScheduler {
 
 ```typescript
 // Decode from EvtInitializePool event
-const decoded = decodeFeeMarketCapSchedulerParams(eventData.poolFees.baseFee.data);
+const decoded = decodeFeeMarketCapSchedulerParams(
+  eventData.poolFees.baseFee.data,
+);
 console.log(`Starting Fee: ${decoded.cliffFeeNumerator.toString()}`);
 console.log(`Sqrt Price Step: ${decoded.sqrtPriceStepBps} bps`);
 ```

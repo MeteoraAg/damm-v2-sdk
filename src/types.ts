@@ -3,7 +3,6 @@ import type {
   Address,
   GetAccountInfoApi,
   GetBlockTimeApi,
-  GetMinimumBalanceForRentExemptionApi,
   GetMultipleAccountsApi,
   GetProgramAccountsApi,
   GetSlotApi,
@@ -35,7 +34,6 @@ import type {
 export type CpAmmRpc = Rpc<
   GetAccountInfoApi &
     GetBlockTimeApi &
-    GetMinimumBalanceForRentExemptionApi &
     GetMultipleAccountsApi &
     GetProgramAccountsApi &
     GetSlotApi &

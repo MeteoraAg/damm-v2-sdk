@@ -1,7 +1,9 @@
 import {
   createAddressWithSeed,
   type Address,
+  type GetMinimumBalanceForRentExemptionApi,
   type Instruction,
+  type Rpc,
   type TransactionSigner,
 } from "@solana/kit";
 import {
@@ -40,6 +42,12 @@ export async function getTemporaryWrappedSolAccount(params: {
     programAddress: TOKEN_PROGRAM_ADDRESS,
   });
   const accountSize = getTokenSize();
+  // Not part of CpAmmRpc, so a caller's own RPC type does not have to list it
+  const rent = await (
+    rpc as CpAmmRpc & Rpc<GetMinimumBalanceForRentExemptionApi>
+  )
+    .getMinimumBalanceForRentExemption(BigInt(accountSize))
+    .send();
   return {
     address,
     // createAccountWithSeed fails when the address already holds lamports, so
@@ -48,9 +56,7 @@ export async function getTemporaryWrappedSolAccount(params: {
       getTransferSolInstruction({
         source: payer,
         destination: address,
-        amount: await rpc
-          .getMinimumBalanceForRentExemption(BigInt(accountSize))
-          .send(),
+        amount: rent,
       }),
       getAllocateWithSeedInstruction({
         newAccount: address,

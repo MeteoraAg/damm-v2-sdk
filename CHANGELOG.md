@@ -12,7 +12,6 @@ All notable changes to this project will be documented in this file.
 
 - `claimPositionFee` with a `receiver` in a SOL pool no longer requires `tempWSolAccount`. Without it, the receiver gets wrapped SOL, which a delegate with only the `ClaimPositionFeeToOwner` permission needs.
 - `getAvailableVestingLiquidity` also takes a position state, for its inner vesting.
-- `CpAmmRpc` includes `getMinimumBalanceForRentExemption`, which `claimPositionFee2` calls in a SOL pool.
 
 ### Fixed
 

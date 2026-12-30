@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## commons [0.1.0] - [PR #133](https://github.com/MeteoraAg/damm-v2-sdk/pull/133)
+
+### Added
+
+- Added `damm-v2-commons` crate for DAMM v2 release 0.2.6. It is not published to crates.io, depend on it from git. It replaces the `rust-sdk` crate of the DAMM v2 program repository.
+- Added `declare_program!(cp_amm)` types and instruction structs, generated from the same IDL as the TypeScript SDK.
+- Added `quote_exact_in()`, `quote_partial_fill()` and `quote_exact_out()` to quote the three modes of a swap. They cover the base fee schedules, dynamic fee, collect fee mode, referral, activation and Token-2022 transfer fee.
+- Added `calculate_concentrated_initial_sqrt_price()` and `calculate_compounding_initial_sqrt_price_and_liquidity()` to get the initial price of a pool from its token amounts.
+- Added Token-2022 transfer fee helpers.
+- Added PDA helpers, program constants and `PoolError`.
+
 ## damm_v2_sdk [2.0.2]
 
 ### Added

@@ -1,0 +1,37 @@
+[package]
+name = "damm-v2-commons"
+version = "0.1.0"
+edition = "2021"
+description = "Off-chain commons library for integrating the DAMM v2 program"
+repository = "https://github.com/MeteoraAg/damm-v2-sdk"
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(target_os, values("solana"))',
+    'cfg(feature, values("idl-build", "anchor-debug"))',
+] }
+
+# Anchor builds against the Solana 3 or the Solana 4 crates, and does not
+# compile with both.
+[features]
+default = ["solana-v3"]
+solana-v3 = ["anchor-lang/solana-v3", "anchor-spl/solana-v3"]
+solana-v4 = ["anchor-lang/solana-v4", "anchor-spl/solana-v4"]
+
+[dependencies]
+anchor-lang = { workspace = true }
+anchor-spl = { workspace = true }
+bytemuck = { workspace = true }
+num_enum = { workspace = true }
+ruint = { workspace = true }
+
+[dev-dependencies]
+anchor-spl = { workspace = true, features = ["associated_token"] }
+litesvm = "0.18.2"
+litesvm-token = "0.18.2"
+solana-clock = "3.1.1"
+solana-keypair = "3.1.2"
+solana-signer = "3.0.1"
+solana-system-interface = { version = "2", features = ["bincode"] }
+solana-transaction = { version = "4.1.5", features = ["verify"] }

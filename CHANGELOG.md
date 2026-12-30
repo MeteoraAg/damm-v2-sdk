@@ -12,12 +12,14 @@ All notable changes to this project will be documented in this file.
 
 - `claimPositionFee` with a `receiver` in a SOL pool no longer requires `tempWSolAccount`. Without it, the receiver gets wrapped SOL, which a delegate with only the `ClaimPositionFeeToOwner` permission needs.
 - `getAvailableVestingLiquidity` also takes a position state, for its inner vesting.
+- `CpAmmRpc` includes `getMinimumBalanceForRentExemption`, which `claimPositionFee2` calls in a SOL pool.
 
 ### Fixed
 
 - `canUnlockPosition` checks the permanent lock, the inner vesting and every vesting account of the position, also when `vestings` leaves one out. It returned `canUnlock: true` without `vestings` before. `removeAllLiquidityAndClosePosition` and `mergePosition` use the same check, so they throw where the transaction failed before.
 - `mergePosition` adds the liquidity that the inner vesting of the source position has released to the target position. It sent the tokens of that liquidity to the owner's wallet before.
 - `createPool`, `createCustomPool` and `createCustomPoolWithDynamicConfig` unwrap the payer's wrapped SOL at the end when a token of the pool is SOL, as the other builders do. They left the account open before. Wrapped SOL that the payer already held is unwrapped too. Remove your own unwrap instruction if you append one to theirs, because it would close an account that is already closed.
+- `claimPositionFee2` sends only the claimed fee to the receiver in a SOL pool, through a temporary wrapped SOL account. It also sent the wrapped SOL that the owner already held before.
 - `fundReward` and `initializeAndFundReward` unwrap the funder's wrapped SOL at the end when the reward is SOL. They left the account open before, so the same note about your own unwrap instruction applies.
 - `createCustomPool` accepts a `tokenAAmount` of `0n` when token A is SOL. The transaction failed before.
 - `getLiquidityDelta` uses only token A at the minimum price of the range and only token B at the maximum price. It threw `RangeError: Division by zero` before, and so did `mergePosition`.

@@ -2165,7 +2165,7 @@ const { instructions } = await cpAmm.claimPositionFee2({
 - Fees are collected when trades occur in the pool
 - The position owner or a delegate with a claim fee permission can claim fees
 - In a SOL pool, a delegate with only the `ClaimPositionFeeToOwner` permission has to use `claimPositionFee`
-- Fees are sent to the receiver address. With native SOL, the owner's whole wrapped SOL balance goes to the receiver too
+- Fees are sent to the receiver address. A SOL fee arrives as SOL through a temporary account, and the owner's own wrapped SOL stays where it is
 - Fees are earned in both token A and token B, or only in token B for `OnlyB` and `Compounding` pools, based on the amount of liquidity provided
 - The SDK handles wrapping/unwrapping of SOL automatically
 

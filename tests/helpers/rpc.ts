@@ -135,6 +135,10 @@ function respond(svm: LiteSVM, request: JsonRpcRequest): JsonRpcResponse {
         value: addresses.map((address) => readAccount(svm, address)),
       });
     }
+    case "getMinimumBalanceForRentExemption":
+      return ok(
+        svm.minimumBalanceForRentExemption(BigInt(params[0] as number)),
+      );
     case "getSlot":
       return ok(context.slot);
     case "getBlockTime":

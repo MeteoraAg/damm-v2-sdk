@@ -165,6 +165,7 @@ import {
   validateRewardDuration,
   validateNotNativeMintToken2022,
 } from "./helpers";
+import { getTemporaryWrappedSolAccount } from "./helpers/temporaryWrappedSol";
 import { withRemainingAccounts } from "./helpers/remainingAccounts";
 import Decimal from "decimal.js";
 import {
@@ -190,6 +191,7 @@ const base64Encoder = getBase64Encoder();
 
 // The RPC rejects a getMultipleAccounts request for more than 100 addresses.
 const MAX_MULTIPLE_ACCOUNTS = 100;
+const CLAIM_WSOL_SEED = "cp-amm-claim-wsol";
 
 type ProgramAccounts = {
   poolAuthority: Address;
@@ -3996,37 +3998,36 @@ export class CpAmm {
 
     const payer = feePayer ?? owner;
 
-    let tokenAOwner = receiver;
-    let tokenBOwner = receiver;
-
-    if (tokenAMint === NATIVE_MINT) {
-      tokenAOwner = owner.address;
-    }
-
-    if (tokenBMint === NATIVE_MINT) {
-      tokenBOwner = owner.address;
-    }
-
-    const {
-      tokenAAta: tokenAAccount,
-      tokenBAta: tokenBAccount,
-      instructions: preInstruction,
-    } = await this.prepareTokenAccounts({
-      payer,
-      tokenAOwner,
-      tokenBOwner,
-      tokenAMint,
-      tokenBMint,
-      tokenAProgram,
-      tokenBProgram,
-    });
-
+    const preInstructions: Instruction[] = [];
     const postInstructions: Instruction[] = [];
-    if (tokenAMint === NATIVE_MINT || tokenBMint === NATIVE_MINT) {
-      // unwarp sol to receiver
-      const closeWrappedSOLIx = await unwrapSOLInstruction(owner, receiver);
-      postInstructions.push(closeWrappedSOLIx);
-    }
+    const getReceivingAccount = async (
+      mint: Address,
+      tokenProgram: Address,
+    ) => {
+      if (mint !== NATIVE_MINT) {
+        const { ataPubkey, ix } = await getOrCreateATAInstruction(
+          mint,
+          receiver,
+          payer,
+          tokenProgram,
+        );
+        preInstructions.push(ix);
+        return ataPubkey;
+      }
+      const temporary = await getTemporaryWrappedSolAccount({
+        rpc: this.rpc,
+        payer,
+        owner,
+        seed: CLAIM_WSOL_SEED,
+        destination: receiver,
+      });
+      preInstructions.push(...temporary.openInstructions);
+      postInstructions.push(temporary.closeInstruction);
+      return temporary.address;
+    };
+    const tokenAAccount = await getReceivingAccount(tokenAMint, tokenAProgram);
+    const tokenBAccount = await getReceivingAccount(tokenBMint, tokenBProgram);
+
     const { poolAuthority } = await this.programAccounts();
     const claimPositionFeeInstruction =
       await this.buildClaimPositionFeeInstruction({
@@ -4047,7 +4048,7 @@ export class CpAmm {
 
     return {
       instructions: [
-        ...preInstruction,
+        ...preInstructions,
         claimPositionFeeInstruction,
         ...postInstructions,
       ],

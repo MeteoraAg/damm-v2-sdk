@@ -349,7 +349,6 @@ function quotePositionReward(
 }
 
 // update reward_per_token_store
-// refer this implementation in program: https://github.com/MeteoraAg/damm-v2/blob/689a3264484799d833c505523f4ff4e4990690aa/programs/cp-amm/src/state/pool.rs#L315
 function elapsedRewardSeconds(
   poolReward: RewardInfo,
   currentTime: bigint,
@@ -473,7 +472,6 @@ export function getRewardInfo(
 }
 
 // get current pending user reward
-// refer to this implementation: https://github.com/MeteoraAg/damm-v2/blob/689a3264484799d833c505523f4ff4e4990690aa/programs/cp-amm/src/state/position.rs#L29
 export function getUserRewardPending(
   poolState: PoolState,
   positionState: PositionState,

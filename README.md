@@ -4,7 +4,7 @@ A TypeScript SDK for interacting with the DAMM V2 on Meteora
 
 ## Overview
 
-This SDK provides a set of tools and methods to interact with the [Meteora DAMM-V2](https://github.com/MeteoraAg/damm-v2). It simplifies common operations like creating pools, managing positions, adding/removing liquidity, swapping tokens, and claiming rewards.
+This SDK provides a set of tools and methods to interact with the [Meteora DAMM-V2](https://docs.meteora.ag/developer-guides/damm-v2). It simplifies common operations like creating pools, managing positions, adding/removing liquidity, swapping tokens, and claiming rewards.
 
 For detailed technical documentation, please refer to [docs.md](./docs.md).
 

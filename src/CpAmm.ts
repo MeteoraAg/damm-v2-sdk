@@ -19,6 +19,7 @@ import {
 import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import {
   TOKEN_2022_PROGRAM_ADDRESS,
+  fetchToken,
   getApproveInstruction,
 } from "@solana-program/token-2022";
 
@@ -144,7 +145,6 @@ import {
   calculateTransferFeeExcludedAmount,
   calculateTransferFeeIncludedAmount,
   getAvailableVestingLiquidity,
-  isVestingComplete,
   getAllPositionNftAccountByDelegate,
   getAllPositionNftAccountByOwner,
   offsetBasedFilter,
@@ -165,6 +165,7 @@ import {
   validateRewardDuration,
   validateNotNativeMintToken2022,
 } from "./helpers";
+import { getTemporaryWrappedSolAccount } from "./helpers/temporaryWrappedSol";
 import { withRemainingAccounts } from "./helpers/remainingAccounts";
 import Decimal from "decimal.js";
 import {
@@ -190,6 +191,7 @@ const base64Encoder = getBase64Encoder();
 
 // The RPC rejects a getMultipleAccounts request for more than 100 addresses.
 const MAX_MULTIPLE_ACCOUNTS = 100;
+const CLAIM_WSOL_SEED = "cp-amm-claim-wsol";
 
 type ProgramAccounts = {
   poolAuthority: Address;
@@ -594,6 +596,49 @@ export class CpAmm {
   }
 
   /**
+   * Gets the owner of the position NFT, who is not the signer when a delegate signs.
+   * @private
+   * @param positionNftAccount - The token account that holds the position NFT
+   * @returns The owner's address
+   */
+  private async fetchPositionOwner(
+    positionNftAccount: Address,
+  ): Promise<Address> {
+    const { data } = await fetchToken(this.rpc, positionNftAccount);
+    return data.owner;
+  }
+
+  /**
+   * Checks if a reward slot can still pay out to a position.
+   * @private
+   * @param poolState - The pool state
+   * @param positionState - The position state
+   * @param rewardIndex - The index of the reward slot
+   * @returns False when the slot is not initialized or can never yield anything again
+   */
+  private hasClaimableReward(
+    poolState: PoolState,
+    positionState: PositionState,
+    rewardIndex: number,
+  ): boolean {
+    const rewardInfo = poolState.rewardInfos[rewardIndex];
+    if (!rewardInfo.initialized) {
+      return false;
+    }
+
+    const positionReward = positionState.rewardInfos[rewardIndex];
+    const rewardFullySettled =
+      rewardInfo.rewardDurationEnd <= rewardInfo.lastUpdateTime;
+    const nothingToClaim =
+      positionReward.rewardPendings === 0n &&
+      bytesEqual(
+        positionReward.rewardPerTokenCheckpoint,
+        rewardInfo.rewardPerTokenStored,
+      );
+    return !(rewardFullySettled && nothingToClaim);
+  }
+
+  /**
    * Helper function that builds instructions to claim fees, remove liquidity, claim rewards, and close a position
    * @param {BuildLiquidatePositionInstructionParams} params - Parameters for liquidating a position
    * @returns {Promise<Instruction[]>} Array of instructions
@@ -646,52 +691,40 @@ export class CpAmm {
 
     instructions.push(claimPositionFeeInstruction);
 
-    // 2. remove all liquidity
-    const removeAllLiquidityInstruction =
-      await this.buildRemoveAllLiquidityInstruction({
-        poolAuthority,
-        owner,
-        pool,
-        position,
-        positionNftAccount,
-        tokenAAccount,
-        tokenBAccount,
-        tokenAAmountThreshold,
-        tokenBAmountThreshold,
-        tokenAMint,
-        tokenBMint,
-        tokenAVault,
-        tokenBVault,
-        tokenAProgram,
-        tokenBProgram,
-      });
-    instructions.push(removeAllLiquidityInstruction);
+    // 2. remove all liquidity, the program rejects a removal from a position without any
+    if (positionLiquidity(positionState) > 0n) {
+      const removeAllLiquidityInstruction =
+        await this.buildRemoveAllLiquidityInstruction({
+          poolAuthority,
+          owner,
+          pool,
+          position,
+          positionNftAccount,
+          tokenAAccount,
+          tokenBAccount,
+          tokenAAmountThreshold,
+          tokenBAmountThreshold,
+          tokenAMint,
+          tokenBMint,
+          tokenAVault,
+          tokenBVault,
+          tokenAProgram,
+          tokenBProgram,
+        });
+      instructions.push(removeAllLiquidityInstruction);
+    }
 
-    // 3. claim rewards from every initialized reward slot
+    // 3. claim rewards from every reward slot that can still pay out
     for (
       let rewardIndex = 0;
       rewardIndex < poolState.rewardInfos.length;
       rewardIndex++
     ) {
+      if (!this.hasClaimableReward(poolState, positionState, rewardIndex)) {
+        continue;
+      }
+
       const rewardInfo = poolState.rewardInfos[rewardIndex];
-      if (!rewardInfo.initialized) {
-        continue;
-      }
-
-      // skip the claim when the reward slot can never yield anything again
-      const positionReward = positionState.rewardInfos[rewardIndex];
-      const rewardFullySettled =
-        rewardInfo.rewardDurationEnd <= rewardInfo.lastUpdateTime;
-      const nothingToClaim =
-        positionReward.rewardPendings === 0n &&
-        bytesEqual(
-          positionReward.rewardPerTokenCheckpoint,
-          rewardInfo.rewardPerTokenStored,
-        );
-      if (rewardFullySettled && nothingToClaim) {
-        continue;
-      }
-
       const rewardTokenProgram = getTokenProgram(rewardInfo.rewardTokenFlag);
       const { ataPubkey: userRewardAccount, ix: createRewardAtaIx } =
         await getOrCreateATAInstruction(
@@ -822,6 +855,13 @@ export class CpAmm {
 
       preInstructions.push(...wrapSOLIx);
     }
+
+    const postInstructions: Instruction[] = [];
+    if ([tokenAMint, tokenBMint].includes(NATIVE_MINT)) {
+      const closeWrappedSOLIx = await unwrapSOLInstruction(payer);
+      postInstructions.push(closeWrappedSOLIx);
+    }
+
     const tokenBadgeAccounts = await this.getTokenBadgeAccounts(
       tokenAMint,
       tokenBMint,
@@ -835,6 +875,7 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     };
   }
@@ -860,7 +901,7 @@ export class CpAmm {
       tokenBMint,
       tokenAProgram,
       tokenBProgram,
-      receiver,
+      receiver = owner.address,
       tempWSolAccount,
     } = params;
 
@@ -868,21 +909,15 @@ export class CpAmm {
     const tokenBIsSOL = tokenBMint === NATIVE_MINT;
     const hasSolToken = tokenAIsSOL || tokenBIsSOL;
 
-    const wSolOwner = tempWSolAccount ?? owner;
+    const wSolOwner = tempWSolAccount?.address ?? receiver;
 
     const preInstructions: Instruction[] = [];
     const postInstructions: Instruction[] = [];
     let tokenAAccount: Address;
     let tokenBAccount: Address;
 
-    if (receiver && hasSolToken && !tempWSolAccount) {
-      throw new Error(
-        "tempWSolAccount is required when receiver is set and a token is native SOL",
-      );
-    }
-    const tokenOwner = receiver ?? owner.address;
-    const tokenAOwner = tokenAIsSOL ? wSolOwner.address : tokenOwner;
-    const tokenBOwner = tokenBIsSOL ? wSolOwner.address : tokenOwner;
+    const tokenAOwner = tokenAIsSOL ? wSolOwner : receiver;
+    const tokenBOwner = tokenBIsSOL ? wSolOwner : receiver;
 
     const { tokenAAta, tokenBAta, instructions } =
       await this.prepareTokenAccounts({
@@ -899,10 +934,10 @@ export class CpAmm {
     tokenBAccount = tokenBAta;
     preInstructions.push(...instructions);
 
-    if (hasSolToken) {
+    if (hasSolToken && (tempWSolAccount || receiver === owner.address)) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(
-        wSolOwner,
-        receiver ?? owner.address,
+        tempWSolAccount ?? owner,
+        receiver,
       );
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -1567,25 +1602,27 @@ export class CpAmm {
     vestings: Array<{ account: Address; vestingState: VestingState }>,
     currentPoint: bigint,
   ): { canUnlock: boolean; reason?: string } {
-    if (vestings.length > 0) {
-      // Check if permanently locked
-      if (this.isPermanentLockedPosition(positionState)) {
-        return {
-          canUnlock: false,
-          reason: "Position is permanently locked",
-        };
-      }
+    if (this.isPermanentLockedPosition(positionState)) {
+      return {
+        canUnlock: false,
+        reason: "Position is permanently locked",
+      };
+    }
 
-      // Check each vesting
-      // We expect that should have only one vesting per position
-      for (const vesting of vestings) {
-        if (!isVestingComplete(vesting.vestingState, currentPoint)) {
-          return {
-            canUnlock: false,
-            reason: "Position has incomplete vesting schedule",
-          };
-        }
-      }
+    // vestedLiquidity also counts the vesting accounts missing from `vestings`
+    const releasableLiquidity = [
+      positionState,
+      ...vestings.map(({ vestingState }) => vestingState),
+    ].reduce(
+      (total, schedule) =>
+        total + getAvailableVestingLiquidity(schedule, currentPoint),
+      0n,
+    );
+    if (releasableLiquidity < positionState.vestedLiquidity) {
+      return {
+        canUnlock: false,
+        reason: "Position has incomplete vesting schedule",
+      };
     }
 
     return { canUnlock: true };
@@ -1641,6 +1678,26 @@ export class CpAmm {
           tokenBInfo.currentEpoch,
         ).amount
       : maxAmountTokenB;
+
+    // At an edge of the price range a deposit takes only one of the tokens.
+    if (collectFeeMode !== CollectFeeMode.Compounding) {
+      if (sqrtPrice === sqrtMinPrice) {
+        return getLiquidityDeltaFromAmountA(
+          actualAmountAIn,
+          sqrtPrice,
+          sqrtMaxPrice,
+          collectFeeMode,
+        );
+      }
+      if (sqrtPrice === sqrtMaxPrice) {
+        return getLiquidityDeltaFromAmountB(
+          actualAmountBIn,
+          sqrtMinPrice,
+          sqrtPrice,
+          collectFeeMode,
+        );
+      }
+    }
 
     const liquidityDeltaFromAmountA = getLiquidityDeltaFromAmountA(
       actualAmountAIn,
@@ -2041,22 +2098,6 @@ export class CpAmm {
       throw new Error("Invalid input amount");
     }
 
-    const actualAmountAIn = tokenAInfo
-      ? calculateTransferFeeExcludedAmount(
-          tokenAAmount,
-          tokenAInfo.mint,
-          tokenAInfo.currentEpoch,
-        ).amount
-      : tokenAAmount;
-
-    const actualAmountBIn = tokenBInfo
-      ? calculateTransferFeeExcludedAmount(
-          tokenBAmount,
-          tokenBInfo.mint,
-          tokenBInfo.currentEpoch,
-        ).amount
-      : tokenBAmount;
-
     const initSqrtPrice = calculateInitSqrtPrice(
       tokenAAmount,
       tokenBAmount,
@@ -2064,24 +2105,16 @@ export class CpAmm {
       maxSqrtPrice,
     );
 
-    const liquidityDeltaFromAmountA = getLiquidityDeltaFromAmountA(
-      actualAmountAIn,
-      initSqrtPrice,
-      maxSqrtPrice,
+    const liquidityDelta = this.getLiquidityDelta({
+      maxAmountTokenA: tokenAAmount,
+      maxAmountTokenB: tokenBAmount,
+      sqrtPrice: initSqrtPrice,
+      sqrtMinPrice: minSqrtPrice,
+      sqrtMaxPrice: maxSqrtPrice,
+      tokenAInfo,
+      tokenBInfo,
       collectFeeMode,
-    );
-
-    const liquidityDeltaFromAmountB = getLiquidityDeltaFromAmountB(
-      actualAmountBIn,
-      minSqrtPrice,
-      initSqrtPrice,
-      collectFeeMode,
-    );
-
-    const liquidityDelta =
-      liquidityDeltaFromAmountA < liquidityDeltaFromAmountB
-        ? liquidityDeltaFromAmountA
-        : liquidityDeltaFromAmountB;
+    });
 
     return {
       initSqrtPrice,
@@ -2135,6 +2168,7 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     } = await this.prepareCreatePoolParams({
       pool,
@@ -2149,7 +2183,6 @@ export class CpAmm {
     });
 
     const programAccounts = await this.programAccounts();
-    const postInstruction: Instruction[] = [];
 
     if (isLockLiquidity) {
       const lockLiquidity =
@@ -2166,7 +2199,7 @@ export class CpAmm {
         signer: creator,
         permanentLockLiquidity: lockLiquidity,
       });
-      postInstruction.push(permanentLockIx);
+      postInstructions.push(permanentLockIx);
     }
 
     const initializePoolInstruction = withRemainingAccounts(
@@ -2202,7 +2235,7 @@ export class CpAmm {
       instructions: [
         ...preInstructions,
         initializePoolInstruction,
-        ...postInstruction,
+        ...postInstructions,
       ],
     };
   }
@@ -2262,12 +2295,15 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     } = await this.prepareCreatePoolParams({
       pool,
       tokenAMint,
       tokenBMint,
-      tokenAAmount,
+      // The program transfers at least 1 unit of each token.
+      tokenAAmount:
+        tokenAMint === NATIVE_MINT && tokenAAmount < 1n ? 1n : tokenAAmount,
       tokenBAmount:
         tokenBMint === NATIVE_MINT && tokenBAmount < 1n ? 1n : tokenBAmount,
       payer,
@@ -2277,7 +2313,6 @@ export class CpAmm {
     });
 
     const programAccounts = await this.programAccounts();
-    const postInstruction: Instruction[] = [];
 
     if (isLockLiquidity) {
       const lockLiquidity =
@@ -2293,7 +2328,7 @@ export class CpAmm {
         signer: creator,
         permanentLockLiquidity: lockLiquidity,
       });
-      postInstruction.push(permanentLockIx);
+      postInstructions.push(permanentLockIx);
     }
 
     const initializeCustomizablePoolInstruction = withRemainingAccounts(
@@ -2334,7 +2369,7 @@ export class CpAmm {
       instructions: [
         ...preInstructions,
         initializeCustomizablePoolInstruction,
-        ...postInstruction,
+        ...postInstructions,
       ],
       pool,
       position,
@@ -2400,6 +2435,7 @@ export class CpAmm {
       payerTokenA,
       payerTokenB,
       preInstructions,
+      postInstructions,
       tokenBadgeAccounts,
     } = await this.prepareCreatePoolParams({
       pool,
@@ -2414,7 +2450,6 @@ export class CpAmm {
     });
 
     const programAccounts = await this.programAccounts();
-    const postInstruction: Instruction[] = [];
 
     if (isLockLiquidity) {
       const lockLiquidity =
@@ -2430,7 +2465,7 @@ export class CpAmm {
         signer: creator,
         permanentLockLiquidity: lockLiquidity,
       });
-      postInstruction.push(permanentLockIx);
+      postInstructions.push(permanentLockIx);
     }
 
     const initializePoolWithDynamicConfigInstruction = withRemainingAccounts(
@@ -2473,7 +2508,7 @@ export class CpAmm {
       instructions: [
         ...preInstructions,
         initializePoolWithDynamicConfigInstruction,
-        ...postInstruction,
+        ...postInstructions,
       ],
       pool,
       position,
@@ -2761,6 +2796,7 @@ export class CpAmm {
       tokenAProgram,
       tokenBProgram,
       vestings,
+      receiver = owner.address,
     } = params;
 
     const {
@@ -2769,8 +2805,8 @@ export class CpAmm {
       instructions: preInstructions,
     } = await this.prepareTokenAccounts({
       payer: owner,
-      tokenAOwner: owner.address,
-      tokenBOwner: owner.address,
+      tokenAOwner: receiver,
+      tokenBOwner: receiver,
       tokenAMint,
       tokenBMint,
       tokenAProgram,
@@ -2778,7 +2814,10 @@ export class CpAmm {
     });
 
     const postInstructions: Instruction[] = [];
-    if ([tokenAMint, tokenBMint].includes(NATIVE_MINT)) {
+    if (
+      receiver === owner.address &&
+      [tokenAMint, tokenBMint].includes(NATIVE_MINT)
+    ) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -2786,7 +2825,7 @@ export class CpAmm {
     if (vestings.length > 0) {
       const refreshVestingInstruction =
         await this.buildRefreshVestingInstruction({
-          owner: owner.address,
+          owner: await this.fetchPositionOwner(positionNftAccount),
           position,
           positionNftAccount,
           pool,
@@ -2845,6 +2884,7 @@ export class CpAmm {
       tokenAProgram,
       tokenBProgram,
       vestings,
+      receiver = owner.address,
     } = params;
 
     const {
@@ -2853,8 +2893,8 @@ export class CpAmm {
       instructions: preInstructions,
     } = await this.prepareTokenAccounts({
       payer: owner,
-      tokenAOwner: owner.address,
-      tokenBOwner: owner.address,
+      tokenAOwner: receiver,
+      tokenBOwner: receiver,
       tokenAMint,
       tokenBMint,
       tokenAProgram,
@@ -2862,7 +2902,10 @@ export class CpAmm {
     });
 
     const postInstructions: Instruction[] = [];
-    if ([tokenAMint, tokenBMint].includes(NATIVE_MINT)) {
+    if (
+      receiver === owner.address &&
+      [tokenAMint, tokenBMint].includes(NATIVE_MINT)
+    ) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -2870,7 +2913,7 @@ export class CpAmm {
     if (vestings.length > 0) {
       const refreshVestingInstruction =
         await this.buildRefreshVestingInstruction({
-          owner: owner.address,
+          owner: await this.fetchPositionOwner(positionNftAccount),
           position,
           positionNftAccount,
           pool,
@@ -3282,14 +3325,14 @@ export class CpAmm {
       tokenBProgram,
     });
 
-    const initializedRewardMints = poolState.rewardInfos
-      .filter((rewardInfo) => rewardInfo.initialized)
+    const claimedRewardMints = poolState.rewardInfos
+      .filter((_, rewardIndex) =>
+        this.hasClaimableReward(poolState, positionState, rewardIndex),
+      )
       .map((rewardInfo) => rewardInfo.mint);
 
     const postInstructions: Instruction[] = [];
-    if (
-      [tokenAMint, tokenBMint, ...initializedRewardMints].includes(NATIVE_MINT)
-    ) {
+    if ([tokenAMint, tokenBMint, ...claimedRewardMints].includes(NATIVE_MINT)) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       postInstructions.push(closeWrappedSOLIx);
     }
@@ -3338,8 +3381,8 @@ export class CpAmm {
    * 1. Claims fees from the source position
    * 2. Removes all liquidity from the source position
    * 3. Claims pending rewards of the source position from initialized reward slots
-   * 4. Adds that liquidity to the target position
-   * 5. Closes the source position
+   * 4. Closes the source position
+   * 5. Adds the removed liquidity to the target position
    *
    * @param {MergePositionParams} params - Parameters for merging positions
    * @returns {TxBuilder} Transaction builder with all required instructions
@@ -3395,24 +3438,10 @@ export class CpAmm {
       tokenBProgram,
     });
 
-    let positionBLiquidityDelta = positionBState.unlockedLiquidity;
+    const positionBLiquidityDelta = positionLiquidity(positionBState);
+
     // 1. refresh vesting position B if vesting account provided
     if (positionBVestings.length > 0) {
-      // accumulate all liquidity delta of position b (unlocked + available vesting)
-      const totalAvailableVestingLiquidity = positionBVestings.reduce(
-        (total, position) => {
-          const available = getAvailableVestingLiquidity(
-            position.vestingState,
-            currentPoint,
-          );
-          return total + available;
-        },
-        0n,
-      );
-
-      positionBLiquidityDelta =
-        positionBLiquidityDelta + totalAvailableVestingLiquidity;
-
       const refreshVestingInstruction =
         await this.buildRefreshVestingInstruction({
           owner: owner.address,
@@ -3514,16 +3543,16 @@ export class CpAmm {
     const instructions = [
       ...preInstructions,
       ...liquidatePositionInstructions,
-      addLiquidityInstruction,
+      ...(positionBLiquidityDelta > 0n ? [addLiquidityInstruction] : []),
     ];
 
-    const initializedRewardMints = poolState.rewardInfos
-      .filter((rewardInfo) => rewardInfo.initialized)
+    const claimedRewardMints = poolState.rewardInfos
+      .filter((_, rewardIndex) =>
+        this.hasClaimableReward(poolState, positionBState, rewardIndex),
+      )
       .map((rewardInfo) => rewardInfo.mint);
 
-    if (
-      [tokenAMint, tokenBMint, ...initializedRewardMints].includes(NATIVE_MINT)
-    ) {
+    if ([tokenAMint, tokenBMint, ...claimedRewardMints].includes(NATIVE_MINT)) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(owner);
       instructions.push(closeWrappedSOLIx);
     }
@@ -3734,6 +3763,7 @@ export class CpAmm {
     } = params;
 
     const preInstructions: Instruction[] = [];
+    const postInstructions: Instruction[] = [];
 
     const { ataPubkey: funderTokenAccount, ix: createFunderTokenAccountIx } =
       await getOrCreateATAInstruction(
@@ -3749,6 +3779,9 @@ export class CpAmm {
       const wrapSOLIx = wrapSOLInstruction(funder, funderTokenAccount, amount);
 
       preInstructions.push(...wrapSOLIx);
+
+      const closeWrappedSOLIx = await unwrapSOLInstruction(funder);
+      postInstructions.push(closeWrappedSOLIx);
     }
 
     const fundRewardInstruction = getFundRewardInstruction({
@@ -3764,7 +3797,13 @@ export class CpAmm {
       carryForward,
     });
 
-    return { instructions: [...preInstructions, fundRewardInstruction] };
+    return {
+      instructions: [
+        ...preInstructions,
+        fundRewardInstruction,
+        ...postInstructions,
+      ],
+    };
   }
 
   /**
@@ -3959,37 +3998,36 @@ export class CpAmm {
 
     const payer = feePayer ?? owner;
 
-    let tokenAOwner = receiver;
-    let tokenBOwner = receiver;
-
-    if (tokenAMint === NATIVE_MINT) {
-      tokenAOwner = owner.address;
-    }
-
-    if (tokenBMint === NATIVE_MINT) {
-      tokenBOwner = owner.address;
-    }
-
-    const {
-      tokenAAta: tokenAAccount,
-      tokenBAta: tokenBAccount,
-      instructions: preInstruction,
-    } = await this.prepareTokenAccounts({
-      payer,
-      tokenAOwner,
-      tokenBOwner,
-      tokenAMint,
-      tokenBMint,
-      tokenAProgram,
-      tokenBProgram,
-    });
-
+    const preInstructions: Instruction[] = [];
     const postInstructions: Instruction[] = [];
-    if (tokenAMint === NATIVE_MINT || tokenBMint === NATIVE_MINT) {
-      // unwarp sol to receiver
-      const closeWrappedSOLIx = await unwrapSOLInstruction(owner, receiver);
-      postInstructions.push(closeWrappedSOLIx);
-    }
+    const getReceivingAccount = async (
+      mint: Address,
+      tokenProgram: Address,
+    ) => {
+      if (mint !== NATIVE_MINT) {
+        const { ataPubkey, ix } = await getOrCreateATAInstruction(
+          mint,
+          receiver,
+          payer,
+          tokenProgram,
+        );
+        preInstructions.push(ix);
+        return ataPubkey;
+      }
+      const temporary = await getTemporaryWrappedSolAccount({
+        rpc: this.rpc,
+        payer,
+        owner,
+        seed: CLAIM_WSOL_SEED,
+        destination: receiver,
+      });
+      preInstructions.push(...temporary.openInstructions);
+      postInstructions.push(temporary.closeInstruction);
+      return temporary.address;
+    };
+    const tokenAAccount = await getReceivingAccount(tokenAMint, tokenAProgram);
+    const tokenBAccount = await getReceivingAccount(tokenBMint, tokenBProgram);
+
     const { poolAuthority } = await this.programAccounts();
     const claimPositionFeeInstruction =
       await this.buildClaimPositionFeeInstruction({
@@ -4010,7 +4048,7 @@ export class CpAmm {
 
     return {
       instructions: [
-        ...preInstruction,
+        ...preInstructions,
         claimPositionFeeInstruction,
         ...postInstructions,
       ],
@@ -4034,6 +4072,7 @@ export class CpAmm {
       poolState,
       positionState,
       isSkipReward,
+      receiver = user.address,
     } = params;
 
     const rewardInfo = poolState.rewardInfos[rewardIndex];
@@ -4044,13 +4083,13 @@ export class CpAmm {
     const { ataPubkey: userTokenAccount, ix: createUserTokenAccountIx } =
       await getOrCreateATAInstruction(
         rewardInfo.mint,
-        user.address,
+        receiver,
         feePayer ?? user,
         tokenProgram,
       );
     preInstructions.push(createUserTokenAccountIx);
 
-    if (rewardInfo.mint === NATIVE_MINT) {
+    if (rewardInfo.mint === NATIVE_MINT && receiver === user.address) {
       const closeWrappedSOLIx = await unwrapSOLInstruction(user);
       postInstructions.push(closeWrappedSOLIx);
     }

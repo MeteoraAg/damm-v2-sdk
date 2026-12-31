@@ -11,7 +11,11 @@ import {
   type Rpc,
   type SolanaRpcApi,
 } from "@solana/kit";
-import { getTokenSize } from "@solana-program/token-2022";
+import {
+  getTokenSize,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
 import type { LiteSVM } from "litesvm";
 
 type JsonRpcRequest = {
@@ -43,7 +47,9 @@ type ProgramAccountsConfig = { filters?: AccountFilter[] };
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const MAX_MULTIPLE_ACCOUNTS = 100;
+const TOKEN_ACCOUNT_MINT_OFFSET = 0;
 const TOKEN_ACCOUNT_OWNER_OFFSET = 32;
+const TOKEN_ACCOUNT_DELEGATE_OFFSET = 76;
 
 const addressEncoder = getAddressEncoder();
 const filterEncoders = {
@@ -82,6 +88,22 @@ function matchesFilter(
   );
 }
 
+function isTokenProgram(programId: Address): boolean {
+  return (
+    programId === TOKEN_PROGRAM_ADDRESS ||
+    programId === TOKEN_2022_PROGRAM_ADDRESS
+  );
+}
+
+function isMintOrOwnerFilter(filter: AccountFilter): boolean {
+  return (
+    "memcmp" in filter &&
+    [TOKEN_ACCOUNT_MINT_OFFSET, TOKEN_ACCOUNT_OWNER_OFFSET].includes(
+      Number(filter.memcmp.offset),
+    )
+  );
+}
+
 function respond(svm: LiteSVM, request: JsonRpcRequest): JsonRpcResponse {
   const { id, method } = request;
   const params = request.params ?? [];
@@ -113,15 +135,26 @@ function respond(svm: LiteSVM, request: JsonRpcRequest): JsonRpcResponse {
         value: addresses.map((address) => readAccount(svm, address)),
       });
     }
+    case "getMinimumBalanceForRentExemption":
+      return ok(
+        svm.minimumBalanceForRentExemption(BigInt(params[0] as number)),
+      );
     case "getSlot":
       return ok(context.slot);
     case "getBlockTime":
       return ok(Number(svm.getClock().unixTimestamp));
     case "getProgramAccounts": {
+      const programId = params[0] as Address;
       const { filters = [] } = params[1] as ProgramAccountsConfig;
+      if (isTokenProgram(programId) && !filters.some(isMintOrOwnerFilter)) {
+        return fail(
+          INVALID_PARAMS,
+          "Scans of a token program need a mint or an owner filter",
+        );
+      }
       return ok(
         svm
-          .getProgramAccounts(params[0] as Address)
+          .getProgramAccounts(programId)
           .filter((account) =>
             filters.every((filter) => matchesFilter(account.data, filter)),
           )
@@ -131,9 +164,14 @@ function respond(svm: LiteSVM, request: JsonRpcRequest): JsonRpcResponse {
           })),
       );
     }
+    case "getTokenAccountsByDelegate":
     case "getTokenAccountsByOwner": {
-      const owner = addressEncoder.encode(params[0] as Address);
+      const authority = addressEncoder.encode(params[0] as Address);
       const { programId } = params[1] as { programId: Address };
+      const offset =
+        method === "getTokenAccountsByOwner"
+          ? TOKEN_ACCOUNT_OWNER_OFFSET
+          : TOKEN_ACCOUNT_DELEGATE_OFFSET;
       return ok({
         context,
         value: svm
@@ -141,7 +179,7 @@ function respond(svm: LiteSVM, request: JsonRpcRequest): JsonRpcResponse {
           .filter(
             (account) =>
               account.data.length >= getTokenSize() &&
-              containsBytes(account.data, owner, TOKEN_ACCOUNT_OWNER_OFFSET),
+              containsBytes(account.data, authority, offset),
           )
           .map((account) => ({
             pubkey: account.address,

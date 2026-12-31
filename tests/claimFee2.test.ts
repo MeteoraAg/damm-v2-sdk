@@ -3,9 +3,12 @@ import {
   type Address,
   type KeyPairSigner,
 } from "@solana/kit";
-import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import {
+  getTokenSize,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
 import type { LiteSVM } from "litesvm";
-import { beforeEach, describe, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   BaseFeeMode,
   CollectFeeMode,
@@ -13,18 +16,22 @@ import {
   derivePositionNftAccount,
   getBaseFeeParams,
   getTokenProgram,
+  getUnClaimLpFee,
   InitializeCustomizeablePoolParams,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   NATIVE_MINT,
   PoolFeesParams,
   PoolState,
+  wrapSOLInstruction,
 } from "../src";
 import {
   createAndFundWallet,
   createNativeMint,
   createSvmRpc,
   DECIMALS,
+  getBalance,
+  getOrCreateAssociatedTokenAccount,
   getPool,
   initializeSVM,
   LAMPORTS_PER_SOL,
@@ -32,6 +39,8 @@ import {
   setupTestContext,
   transferSol,
 } from "./helpers";
+
+const WRAPPED_AMOUNT = 3n * LAMPORTS_PER_SOL;
 
 const poolModes = [
   {
@@ -173,7 +182,23 @@ describe.each(poolModes)(
         referralTokenAccount: null,
       });
       await sendTransaction(svm, swapBtoATx.instructions, payer);
+      const ownerWSol = await getOrCreateAssociatedTokenAccount(
+        svm,
+        payer,
+        NATIVE_MINT,
+        payer.address,
+      );
+      await sendTransaction(
+        svm,
+        wrapSOLInstruction(payer, ownerWSol, WRAPPED_AMOUNT),
+        payer,
+      );
+
       // claim position fee
+      const { feeTokenA, feeTokenB } = getUnClaimLpFee(
+        getPool(svm, poolAddress),
+        await ammInstance.fetchPositionState(positionAddress),
+      );
       const claimFeeReceiverTx = await ammInstance.claimPositionFee2({
         receiver: recipientKP.address,
         feePayer: payer,
@@ -189,6 +214,19 @@ describe.each(poolModes)(
         tokenBProgram: getTokenProgram(poolState.tokenBFlag),
       });
       await sendTransaction(svm, claimFeeReceiverTx.instructions, payer);
+
+      const receiverTokenA = await getOrCreateAssociatedTokenAccount(
+        svm,
+        payer,
+        poolState.tokenAMint,
+        recipientKP.address,
+      );
+      expect(feeTokenB).toBeGreaterThan(0n);
+      expect(getBalance(svm, receiverTokenA)).toBe(feeTokenA);
+      expect(svm.getBalance(recipientKP.address)).toBe(
+        feeTokenB + svm.minimumBalanceForRentExemption(BigInt(getTokenSize())),
+      );
+      expect(getBalance(svm, ownerWSol)).toBe(WRAPPED_AMOUNT);
     });
   },
 );

@@ -2,6 +2,7 @@ import {
   address,
   generateKeyPairSigner,
   isSome,
+  lamports,
   unwrapOption,
   type Address,
   type KeyPairSigner,
@@ -24,9 +25,11 @@ import {
   PositionDelegatePermission,
   U64_MAX,
 } from "../src";
+import { NATIVE_MINT } from "../src/constants";
 import {
   advanceTimeBy,
   createAndFundWallet,
+  createNativeMint,
   createPool,
   createSvmRpc,
   createUsersAndFund,
@@ -192,6 +195,19 @@ describe("Delegate Position", () => {
     });
   }
 
+  async function getBalances(owner: Address, mints: Address[]) {
+    return Promise.all(
+      mints.map(async (mint) => {
+        const [ata] = await findAssociatedTokenPda({
+          mint,
+          owner,
+          tokenProgram: TOKEN_PROGRAM_ADDRESS,
+        });
+        return getBalance(svm, ata);
+      }),
+    );
+  }
+
   it("updateDelegatePermission grants permission and approves the delegate", async () => {
     const { position, positionNft, positionNftAccount } =
       await createUserPosition();
@@ -333,6 +349,70 @@ describe("Delegate Position", () => {
     expect(after.unlockedLiquidity).toBeLessThan(before.unlockedLiquidity);
   });
 
+  it.each(["removeLiquidity", "removeAllLiquidity"] as const)(
+    "%s lets a delegate take the liquidity a vesting account releases",
+    async (method) => {
+      const { position, positionNftAccount } = await createUserPosition();
+      await addLiquidity(user, position);
+      const { unlockedLiquidity } = getPosition(svm, position);
+
+      const vesting = await generateKeyPairSigner();
+      const lockTx = await ammInstance.lockPosition({
+        owner: user,
+        payer: user,
+        pool,
+        position,
+        positionNftAccount,
+        vestingAccount: vesting,
+        cliffPoint: null,
+        periodFrequency: 1n,
+        cliffUnlockLiquidity: unlockedLiquidity / 2n,
+        liquidityPerPeriod: unlockedLiquidity / 20n,
+        numberOfPeriod: 10,
+        innerPosition: false,
+      });
+      await sendTransaction(svm, lockTx.instructions, user);
+      const grantTx = await grantPermission(
+        user,
+        position,
+        positionNftAccount,
+        delegate.address,
+        [PositionDelegatePermission.RemoveLiquidity],
+      );
+      await sendTransaction(svm, grantTx.instructions, user);
+      advanceTimeBy(svm, 60);
+
+      const [vestingInfo] =
+        await ammInstance.getAllVestingsByPosition(position);
+      const poolState = getPool(svm, pool);
+      const removeTx = await ammInstance[method]({
+        owner: delegate,
+        pool,
+        position,
+        positionNftAccount,
+        liquidityDelta: unlockedLiquidity,
+        tokenAAmountThreshold: 0n,
+        tokenBAmountThreshold: 0n,
+        tokenAMint: poolState.tokenAMint,
+        tokenBMint: poolState.tokenBMint,
+        tokenAVault: poolState.tokenAVault,
+        tokenBVault: poolState.tokenBVault,
+        tokenAProgram: getTokenProgram(poolState.tokenAFlag),
+        tokenBProgram: getTokenProgram(poolState.tokenBFlag),
+        vestings: [
+          { account: vestingInfo.publicKey, vestingState: vestingInfo.account },
+        ],
+        currentPoint: svm.getClock().unixTimestamp,
+      });
+      await sendTransaction(svm, removeTx.instructions, delegate);
+
+      const after = getPosition(svm, position);
+      expect(after.vestedLiquidity).toBe(0n);
+      expect(after.unlockedLiquidity).toBe(0n);
+      expect(svm.getAccount(vesting.address).exists).toBe(false);
+    },
+  );
+
   it("delegate with ClaimReward permission can claim reward", async () => {
     const { position, positionNft } = await createUserPosition();
     await addLiquidity(user, position);
@@ -398,6 +478,137 @@ describe("Delegate Position", () => {
     const after = getPosition(svm, position);
     expect(after.permanentLockedLiquidity).toBeGreaterThan(0n);
     expect(after.unlockedLiquidity).toBe(0n);
+  });
+
+  it.each([
+    { quote: "another token", isSol: false },
+    { quote: "SOL", isSol: true },
+  ])(
+    "delegate with the ToOwner permissions pays the owner in a pool with $quote",
+    async ({ isSol }) => {
+      if (isSol) {
+        createNativeMint(svm);
+        for (const { address } of [payer, user]) {
+          svm.airdrop(address, lamports(BigInt(2_000 * 10 ** 9)));
+        }
+        tokenBMint = NATIVE_MINT;
+        ({ pool } = await createPool(
+          svm,
+          ammInstance,
+          payer,
+          creator,
+          tokenAMint,
+          tokenBMint,
+        ));
+      }
+      const { position, positionNftAccount } = await createUserPosition();
+      await addLiquidity(user, position);
+      const grantTx = await grantPermission(
+        user,
+        position,
+        positionNftAccount,
+        delegate.address,
+        [
+          PositionDelegatePermission.RemoveLiquidityToOwner,
+          PositionDelegatePermission.ClaimPositionFeeToOwner,
+        ],
+      );
+      await sendTransaction(svm, grantTx.instructions, user);
+
+      const poolState = getPool(svm, pool);
+      const poolAccounts = {
+        pool,
+        tokenAMint,
+        tokenBMint,
+        tokenAVault: poolState.tokenAVault,
+        tokenBVault: poolState.tokenBVault,
+        tokenAProgram: getTokenProgram(poolState.tokenAFlag),
+        tokenBProgram: getTokenProgram(poolState.tokenBFlag),
+      };
+      const mints = [tokenAMint, tokenBMint];
+      for (const [inputTokenMint, outputTokenMint] of [
+        mints,
+        [tokenBMint, tokenAMint],
+      ]) {
+        const swapTx = await ammInstance.swap({
+          ...poolAccounts,
+          payer,
+          inputTokenMint,
+          outputTokenMint,
+          amountIn: BigInt(10 ** DECIMALS),
+          minimumAmountOut: 0n,
+          referralTokenAccount: null,
+        });
+        await sendTransaction(svm, swapTx.instructions, payer);
+      }
+
+      const params = {
+        ...poolAccounts,
+        owner: delegate,
+        receiver: user.address,
+        position,
+        positionNftAccount,
+      };
+      const removeParams = {
+        ...params,
+        tokenAAmountThreshold: 0n,
+        tokenBAmountThreshold: 0n,
+        vestings: [],
+        currentPoint: 0n,
+      };
+      const delegateBalances = await getBalances(delegate.address, mints);
+      for (const build of [
+        () => ammInstance.claimPositionFee(params),
+        () =>
+          ammInstance.removeLiquidity({
+            ...removeParams,
+            liquidityDelta: getPosition(svm, position).unlockedLiquidity / 2n,
+          }),
+        () => ammInstance.removeAllLiquidity(removeParams),
+      ]) {
+        const [beforeA, beforeB] = await getBalances(user.address, mints);
+        const { instructions } = await build();
+        await sendTransaction(svm, instructions, delegate);
+
+        const [afterA, afterB] = await getBalances(user.address, mints);
+        expect(afterA).toBeGreaterThan(beforeA);
+        expect(afterB).toBeGreaterThan(beforeB);
+      }
+      expect(await getBalances(delegate.address, mints)).toEqual(
+        delegateBalances,
+      );
+      expect(getPosition(svm, position).unlockedLiquidity).toBe(0n);
+    },
+  );
+
+  it("delegate with ClaimRewardToOwner permission claims the reward for the owner", async () => {
+    const { position, positionNftAccount } = await createUserPosition();
+    await addLiquidity(user, position);
+    const grantTx = await grantPermission(
+      user,
+      position,
+      positionNftAccount,
+      delegate.address,
+      [PositionDelegatePermission.ClaimRewardToOwner],
+    );
+    await sendTransaction(svm, grantTx.instructions, user);
+    advanceTimeBy(svm, 60 * 60);
+
+    const [before] = await getBalances(user.address, [rewardMint]);
+    const claimTx = await ammInstance.claimReward({
+      user: delegate,
+      receiver: user.address,
+      position,
+      positionNftAccount,
+      rewardIndex,
+      poolState: getPool(svm, pool),
+      positionState: getPosition(svm, position),
+      isSkipReward: false,
+    });
+    await sendTransaction(svm, claimTx.instructions, delegate);
+
+    const [after] = await getBalances(user.address, [rewardMint]);
+    expect(after).toBeGreaterThan(before);
   });
 
   it("rejects a non-authorized signer", async () => {

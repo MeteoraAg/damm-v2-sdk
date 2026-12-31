@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## damm_v2_sdk [2.0.2]
+
+### Added
+
+- `removeLiquidity`, `removeAllLiquidity` and `claimReward` take an optional `receiver`. A delegate with only a `ToOwner` permission sets it to the position owner, whose token accounts the program requires. The transaction failed before.
+
+### Changed
+
+- `claimPositionFee` with a `receiver` in a SOL pool no longer requires `tempWSolAccount`. Without it, the receiver gets wrapped SOL, which a delegate with only the `ClaimPositionFeeToOwner` permission needs.
+- `getAvailableVestingLiquidity` also takes a position state, for its inner vesting.
+
+### Fixed
+
+- `canUnlockPosition` checks the permanent lock, the inner vesting and every vesting account of the position, also when `vestings` leaves one out. It returned `canUnlock: true` without `vestings` before. `removeAllLiquidityAndClosePosition` and `mergePosition` use the same check, so they throw where the transaction failed before.
+- `mergePosition` adds the liquidity that the inner vesting of the source position has released to the target position. It sent the tokens of that liquidity to the owner's wallet before.
+- `createPool`, `createCustomPool` and `createCustomPoolWithDynamicConfig` unwrap the payer's wrapped SOL at the end when a token of the pool is SOL, as the other builders do. They left the account open before. Wrapped SOL that the payer already held is unwrapped too. Remove your own unwrap instruction if you append one to theirs, because it would close an account that is already closed.
+- `claimPositionFee2` sends only the claimed fee to the receiver in a SOL pool, through a temporary wrapped SOL account. It also sent the wrapped SOL that the owner already held before.
+- `fundReward` and `initializeAndFundReward` unwrap the funder's wrapped SOL at the end when the reward is SOL. They left the account open before, so the same note about your own unwrap instruction applies.
+- `createCustomPool` accepts a `tokenAAmount` of `0n` when token A is SOL. The transaction failed before.
+- `getLiquidityDelta` uses only token A at the minimum price of the range and only token B at the maximum price. It threw `RangeError: Division by zero` before, and so did `mergePosition`.
+- `removeAllLiquidityAndClosePosition` and `mergePosition` accept a position without liquidity, and a position that has already claimed the whole of a finished SOL reward in a pool without SOL. The transaction failed before.
+- `removeLiquidity` and `removeAllLiquidity` accept `vestings` when a delegate signs. The transaction failed before.
+- `getPositionsByDelegate`, `getPositionsByDelegateAndTokenMint` and `getDelegatePositionByPool` look up the position NFTs with `getTokenAccountsByDelegate`. They used `getProgramAccounts` on the Token 2022 program before, which many RPCs refuse. The RPC has to support `getTokenAccountsByDelegate`.
+- `getMaxAmountWithSlippage`, `getAmountWithSlippage` and the `slippage` of `getQuote` and `getQuote2` apply the full rate, also for a fraction of a basis point, and round the result down. A rate of `0.5` in `getMaxAmountWithSlippage` allowed 0.49% before.
+- `bpsToFeeNumerator` is exact for a fraction of a basis point. It returned `409999n` for `4.1` before.
+- `preparePoolCreationParams` keeps the initial price inside a narrow price range for very uneven amounts, and uses only one of the tokens when the price is the minimum or the maximum. The price could be above the maximum before, or the function threw `RangeError: Division by zero`.
+
 ## damm_v2_sdk [2.0.1]
 
 ### Changed

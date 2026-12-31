@@ -13,17 +13,23 @@ import Decimal from "decimal.js";
 import type { RewardInfo } from "../generated";
 import { CollectFeeMode, PoolState, PositionState, SwapMode } from "../types";
 
+// A rate can carry a fraction of a basis point, so the factor is scaled to an integer.
+const SLIPPAGE_SCALE = 1_000_000;
+
+const scaleByBps = (amount: bigint, bps: number): bigint =>
+  (amount * BigInt(Math.round(bps * SLIPPAGE_SCALE))) /
+  BigInt(BASIS_POINT_MAX * SLIPPAGE_SCALE);
+
 /**
  * It takes an amount and a slippage rate, and returns the maximum amount that can be received with
  * that slippage rate
  * @param {bigint} amount - The amount of tokens you want to buy.
- * @param {number} rate - The maximum percentage of slippage you're willing to accept. (Max to 2 decimal place)
+ * @param {number} rate - The maximum percentage of slippage you're willing to accept.
  * @returns The maximum amount of tokens that can be bought with the given amount of ETH, given the
  * slippage rate.
  */
 export const getMaxAmountWithSlippage = (amount: bigint, rate: number) => {
-  const slippage = ((100 + rate) / 100) * BASIS_POINT_MAX;
-  return (amount * BigInt(Math.trunc(slippage))) / BigInt(BASIS_POINT_MAX);
+  return scaleByBps(amount, BASIS_POINT_MAX + rate * 100);
 };
 
 /**
@@ -46,12 +52,10 @@ export const getAmountWithSlippage = (
   if (slippageBps > 0) {
     if (swapMode === SwapMode.ExactOut) {
       // maximum amount in: amount * (10000 + slippageBps) / 10000
-      const slippageFactor = BigInt(Math.trunc(BASIS_POINT_MAX + slippageBps));
-      result = (amount * slippageFactor) / BigInt(BASIS_POINT_MAX);
+      result = scaleByBps(amount, BASIS_POINT_MAX + slippageBps);
     } else {
       // minimum amount out: amount * (10000 - slippageBps) / 10000
-      const slippageFactor = BigInt(Math.trunc(BASIS_POINT_MAX - slippageBps));
-      result = (amount * slippageFactor) / BigInt(BASIS_POINT_MAX);
+      result = scaleByBps(amount, BASIS_POINT_MAX - slippageBps);
     }
   } else {
     result = amount;
@@ -345,7 +349,6 @@ function quotePositionReward(
 }
 
 // update reward_per_token_store
-// refer this implementation in program: https://github.com/MeteoraAg/damm-v2/blob/689a3264484799d833c505523f4ff4e4990690aa/programs/cp-amm/src/state/pool.rs#L315
 function elapsedRewardSeconds(
   poolReward: RewardInfo,
   currentTime: bigint,
@@ -469,7 +472,6 @@ export function getRewardInfo(
 }
 
 // get current pending user reward
-// refer to this implementation: https://github.com/MeteoraAg/damm-v2/blob/689a3264484799d833c505523f4ff4e4990690aa/programs/cp-amm/src/state/position.rs#L29
 export function getUserRewardPending(
   poolState: PoolState,
   positionState: PositionState,

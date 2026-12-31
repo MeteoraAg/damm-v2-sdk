@@ -427,7 +427,7 @@ const { instructions } = await cpAmm.createPool({
 **Notes**
 
 - At least one token amount must be greater than zero
-- If using native SOL, it will be automatically wrapped to wSOL
+- Native SOL is wrapped before the pool is created. The payer's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - The `config` parameter should be a valid configuration account
 - Private configs may set `ConfigPermission.CreatePoolWithoutMintValidation` to skip both the permissionless Token-2022 extension check and the token-badge check. Token-2022 wrapped SOL is still rejected
@@ -587,6 +587,7 @@ const { instructions, pool, position } = await cpAmm.createCustomPool({
 **Notes**
 
 - Use this function instead of `createPool` when you need custom fee structures
+- Native SOL is wrapped before the pool is created. The payer's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Use `preparePoolCreationParams` to calculate proper `initSqrtPrice` and `liquidityDelta`
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - For each mint, the SDK passes its access-registry token badge when one exists, else its legacy cp-amm token badge
@@ -710,6 +711,7 @@ const { instructions, pool, position } =
 
 **Notes**
 
+- Native SOL is wrapped before the pool is created. The payer's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported. Use SPL wrapped SOL (`NATIVE_MINT`)
 - Private configs may set `ConfigPermission.CreatePoolWithoutMintValidation` to skip token-badge mint checks. Token-2022 wrapped SOL is still rejected
 - For each mint, the SDK passes its access-registry token badge when one exists, else its legacy cp-amm token badge
@@ -1570,6 +1572,7 @@ interface RemoveLiquidityParams {
   tokenBProgram: Address; // Token program for token B
   vestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts to refresh
   currentPoint: bigint; // Current timestamp or slot number for vesting calculations
+  receiver?: Address; // Wallet that receives the tokens. Default is owner
 }
 ```
 
@@ -1622,6 +1625,7 @@ const { instructions } = await cpAmm.removeLiquidity({
 - Token accounts are created automatically if they don't exist
 - Set appropriate thresholds to protect against slippage
 - Removing all liquidity doesn't close the position
+- A delegate with only the `RemoveLiquidityToOwner` permission has to set `receiver` to the position owner. SOL stays wrapped for a `receiver` other than `owner`
 
 ---
 
@@ -1653,6 +1657,7 @@ interface RemoveAllLiquidityParams {
   tokenBProgram: Address; // Token program for token B
   vestings: Array<{ account: Address; vestingState: VestingState }>; // Vesting accounts to refresh if position has vesting lock
   currentPoint: bigint; // Current timestamp or slot number for vesting calculations
+  receiver?: Address; // Wallet that receives the tokens. Default is owner
 }
 ```
 
@@ -1690,6 +1695,7 @@ const { instructions } = await cpAmm.removeAllLiquidity({
 - The position remains open after removing all liquidity
 - You can't remove locked liquidity (use `refreshVesting` first if needed)
 - The SDK handles wrapping/unwrapping of SOL automatically
+- A delegate with only the `RemoveLiquidityToOwner` permission has to set `receiver` to the position owner. SOL stays wrapped for a `receiver` other than `owner`
 
 ---
 
@@ -1758,7 +1764,7 @@ const { instructions } = await cpAmm.removeAllLiquidityAndClosePosition({
   3. Claims pending rewards from initialized reward slots
   4. Closes the position and returns the rent
 - The position must be completely unlocked
-- The function throws for locked liquidity only when `vestings` is not empty. Otherwise the transaction fails on-chain
+- The function throws if the position is permanently locked or still vesting, or if `vestings` leaves out a vesting account of the position
 - This is more gas-efficient than doing these operations separately
 - If there are vesting schedules, they must be refreshed before closing the position
 
@@ -1838,10 +1844,10 @@ const { instructions } = await cpAmm.mergePosition({
   1. Claims any accumulated fees from the source position
   2. Removes all liquidity from the source position
   3. Claims pending rewards of the source position from initialized reward slots
-  4. Adds the liquidity to the target position
-  5. Closes the source position
+  4. Closes the source position
+  5. Adds the removed liquidity to the target position
 - Both positions must be owned by the same wallet
-- The source position must be completely unlocked
+- The source position must be completely unlocked. The function throws if it is permanently locked or still vesting, or if `positionBVestings` leaves out one of its vesting accounts
 - This is more gas-efficient than performing these operations separately
 - Set appropriate thresholds to protect against slippage for both add and remove operations
 
@@ -2065,7 +2071,7 @@ interface ClaimPositionFeeParams {
   tokenBProgram: Address; // Token program for token B
   receiver?: Address; // the wallet that will receive the fees (optional)
   feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is position's owner
-  tempWSolAccount?: TransactionSigner; // temporary wallet that holds the wrapped SOL, required when receiver is set and a token is native SOL
+  tempWSolAccount?: TransactionSigner; // temporary wallet that unwraps SOL for the receiver. Without it, a receiver other than owner gets wrapped SOL
 }
 ```
 
@@ -2099,6 +2105,7 @@ const { instructions } = await cpAmm.claimPositionFee({
 - Fees are earned in both token A and token B, or only in token B for `OnlyB` and `Compounding` pools, based on the amount of liquidity provided
 - Fees accumulate over time and should be claimed periodically
 - The SDK handles wrapping/unwrapping of SOL automatically
+- A delegate with only the `ClaimPositionFeeToOwner` permission has to set `receiver` to the position owner and leave out `tempWSolAccount`
 
 ### claimPositionFee2
 
@@ -2157,7 +2164,8 @@ const { instructions } = await cpAmm.claimPositionFee2({
 
 - Fees are collected when trades occur in the pool
 - The position owner or a delegate with a claim fee permission can claim fees
-- Fees are sent to the receiver address. With native SOL, the owner's whole wrapped SOL balance goes to the receiver too
+- In a SOL pool, a delegate with only the `ClaimPositionFeeToOwner` permission has to use `claimPositionFee`
+- Fees are sent to the receiver address. A SOL fee arrives as SOL through a temporary account, and the owner's own wrapped SOL stays where it is
 - Fees are earned in both token A and token B, or only in token B for `OnlyB` and `Compounding` pools, based on the amount of liquidity provided
 - The SDK handles wrapping/unwrapping of SOL automatically
 
@@ -2274,6 +2282,7 @@ const { instructions } = await cpAmm.initializeAndFundReward({
 - The reward mint program is the token program of the reward mint
 - Pool creators can only initialize rewards for `rewardIndex` = 0. `rewardIndex` = 1 is a permissioned reward initialization for operators only.
 - The carryForward parameter specifies whether to carry forward the reward
+- With a SOL reward, the funder's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 - Token-2022 wrapped SOL (`NATIVE_MINT_2022`) is not supported as a reward mint. Use SPL wrapped SOL (`NATIVE_MINT`)
 
 ---
@@ -2418,6 +2427,7 @@ const { instructions } = await cpAmm.fundReward({
 - The rewardIndex parameter specifies which reward token to fund
 - The carryForward parameter specifies whether to carry forward the reward
 - The amount parameter specifies the amount to fund
+- With a SOL reward, the funder's wrapped SOL account is closed after, which also unwraps any wrapped SOL it already held
 
 ---
 
@@ -2443,6 +2453,7 @@ interface ClaimRewardParams {
   rewardIndex: number; // Index of the reward to claim
   isSkipReward: boolean; // Forfeit the pending reward when the reward vault is frozen
   feePayer?: TransactionSigner; // Specific fee payer for transaction. Default fee payer is user
+  receiver?: Address; // Wallet that receives the reward. Default is user
 }
 ```
 
@@ -2475,6 +2486,7 @@ const { instructions } = await cpAmm.claimReward({
 - The rewardIndex parameter specifies which reward token to claim
 - Rewards accrue based on the amount of liquidity provided and duration
 - The position owner or a delegate with a claim reward permission can claim rewards
+- A delegate with only the `ClaimRewardToOwner` permission has to set `receiver` to the position owner. SOL stays wrapped for a `receiver` other than `user`
 - The SDK handles wrapping/unwrapping of SOL automatically
 
 ---
@@ -3401,6 +3413,10 @@ const delegatedPositions = await cpAmm.getDelegatePositionByPool(
 console.log(`Delegate has ${delegatedPositions.length} positions in this pool`);
 ```
 
+**Notes**
+
+- The RPC has to support `getTokenAccountsByDelegate`
+
 ---
 
 ### getPositionsByDelegate
@@ -3427,6 +3443,10 @@ Array of delegated positions already sorted by liquidity.
 const positions = await cpAmm.getPositionsByDelegate(delegateAddress);
 console.log(`Delegate has ${positions.length} total positions`);
 ```
+
+**Notes**
+
+- The RPC has to support `getTokenAccountsByDelegate`
 
 ---
 
@@ -3457,6 +3477,10 @@ const positions = await cpAmm.getPositionsByDelegateAndTokenMint(
   tokenMint,
 );
 ```
+
+**Notes**
+
+- The RPC has to support `getTokenAccountsByDelegate`
 
 ---
 
@@ -3599,9 +3623,9 @@ if (canUnlock) {
 
 **Notes**
 
-- Returns `{ canUnlock: false, reason: "Position is permanently locked" }` if `vestings` is not empty and the position has permanent locked liquidity
-- Returns `{ canUnlock: false, reason: "Position has incomplete vesting schedule" }` if any vesting schedule is still active
-- Returns `{ canUnlock: true }` if `vestings` is empty, even with permanently locked or inner vested liquidity, or if all vesting schedules are complete
+- Returns `{ canUnlock: false, reason: "Position is permanently locked" }` if the position has permanently locked liquidity
+- Returns `{ canUnlock: false, reason: "Position has incomplete vesting schedule" }` if the position is still vesting, or if `vestings` leaves out one of its vesting accounts
+- Returns `{ canUnlock: true }` otherwise
 
 ---
 
@@ -3845,14 +3869,14 @@ Calculates the available liquidity to withdraw based on vesting schedule.
 
 ```typescript
 function getAvailableVestingLiquidity(
-  vestingData: VestingState,
+  vestingData: Pick<VestingState, "innerVesting">,
   currentPoint: bigint,
 ): bigint;
 ```
 
 **Parameters**
 
-- `vestingData`: The vesting account state data
+- `vestingData`: The vesting account state, or the position state for its inner vesting
 - `currentPoint`: Current timestamp or slot number
 
 **Returns**
@@ -3907,7 +3931,7 @@ console.log(`Maximum amount with slippage: ${maxAmount.toString()}`);
 - Used when you need to calculate the upper bound of an amount with slippage tolerance
 - Formula: amount \* (100 + rate) / 100
 - Common use case: Setting a maximum deposit amount when adding liquidity
-- Slippage rate is expressed as a percentage and supports up to 2 decimal places
+- Slippage rate is expressed as a percentage and can have more than 2 decimal places. The result is rounded down
 
 ---
 

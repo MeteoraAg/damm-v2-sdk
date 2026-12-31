@@ -107,7 +107,7 @@ export function parseFeeSchedulerSecondFactor(
  * @returns The equivalent fee numerator
  */
 export function bpsToFeeNumerator(bps: number): bigint {
-  return BigInt(Math.trunc(bps * FEE_DENOMINATOR)) / BigInt(BASIS_POINT_MAX);
+  return BigInt(Math.round(bps * FEE_DENOMINATOR)) / BigInt(BASIS_POINT_MAX);
 }
 
 /**

@@ -150,8 +150,8 @@ const cpAmm = new CpAmm(rpc);
 - The builders create a missing associated token account, funded by the
   `payer` or `feePayer` a builder takes, and by its signer otherwise. For
   native SOL they also wrap the amount being deposited from the signer's
-  lamports and, except in pool creation and reward funding, close the
-  signer's wrapped-SOL account at the end, so that signer signs.
+  lamports and close the signer's wrapped-SOL account at the end, so that
+  signer signs.
 - Builders and State Functions read at the default commitment of `rpc`, which
   is `confirmed` for `createSolanaRpc`.
 - Operator and admin instructions are not wrapped. Build them with the

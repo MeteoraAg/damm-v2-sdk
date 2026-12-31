@@ -28,8 +28,8 @@ const cpAmm = new CpAmm(rpc);
 
 `CpAmm` builds the instructions of a transaction and reads pool, position, and
 config accounts. Builders create a missing associated token account. For
-native SOL they wrap the amount being deposited and, except in pool creation
-and reward funding, close the signer's wrapped-SOL account at the end.
+native SOL they wrap the amount being deposited and close the signer's
+wrapped-SOL account at the end.
 
 A builder takes a `TransactionSigner` for each account that signs and an
 `Address` for every other account, and returns `{ instructions }` with the

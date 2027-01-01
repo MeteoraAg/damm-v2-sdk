@@ -841,6 +841,7 @@ const { instructions: revokeInstructions } =
 - Build the `permission` bitmask with `encodeDelegatePermissions`, which OR-combines the `PositionDelegatePermission` flags.
 - The `*ToOwner` variants restrict the delegate to sending the withdrawn tokens/fees/rewards to the owner's associated token accounts rather than the delegate's.
 - Pass an empty permission set to revoke the delegate.
+- Throws `InvalidParametersError` if `permission` is not an integer from `0` to the mask of all `PositionDelegatePermission` flags.
 
 ---
 
@@ -969,6 +970,7 @@ console.log(`Price impact: ${quote.priceImpact.toFixed(2)}%`);
 - The `slippage` parameter protects users from price movements
 - Use the `minSwapOutAmount` as the `minimumAmountOut` parameter for `swap`
 - For Token2022 tokens with transfer fees, provide the token info parameters
+- Throws `AmountIsZeroError` if the input amount after the transfer fee is `0`
 
 ---
 
@@ -1070,6 +1072,8 @@ const quote = cpAmm.getQuote2({
 - Always check the price impact before executing a swap
 - The `slippage` parameter protects users from price movements
 - For Token2022 tokens with transfer fees, provide the token info parameters
+- `ExactIn` and `PartialFill` throw `AmountIsZeroError` if the input amount after the transfer fee is `0`, and `PartialFill` also if the pool consumes none of it
+- `ExactOut` throws `MathOverflowError` if the input or output amount does not fit in a u64
 
 ---
 
@@ -1112,7 +1116,7 @@ interface GetDepositQuoteParams {
 An object containing:
 
 - `actualInputAmount`: The actual input amount (after transfer fees)
-- `consumedInputAmount`: The full input amount including transfer fees
+- `consumedInputAmount`: The input amount passed in. The program can take less.
 - `liquidityDelta`: The amount of liquidity that will be added
 - `outputAmount`: The calculated amount of the other token to be paired
 
@@ -1142,6 +1146,7 @@ console.log(`Required token B: ${depositQuote.outputAmount.toString()}`);
 - Use this to calculate how much of token B is needed when adding token A (or vice versa)
 - Particularly useful for single-sided liquidity provision
 - The function handles Token2022 transfer fees if token info is provided
+- Throws `MathOverflowError` if the other token amount does not fit in a u64
 
 ---
 
@@ -1215,6 +1220,7 @@ console.log(`Expected token B: ${withdrawQuote.outAmountB.toString()}`);
 - Use this to estimate the tokens you'll receive when removing liquidity
 - The function handles Token2022 transfer fees if token info is provided
 - The calculation accounts for the current price relative to the pool's price range
+- Throws `AmountIsZeroError` if both token amounts before the transfer fee are `0`, and `MathOverflowError` if one does not fit in a u64
 
 ---
 
@@ -1940,6 +1946,7 @@ const { instructions } = await cpAmm.lockPosition({
 - Locked liquidity cannot be withdrawn until it becomes unlocked
 - The vesting account is a new account that must be created, unless `innerPosition` is `true`
 - The function only locks currently unlocked liquidity
+- Throws `InvalidVestingInfoError` if `numberOfPeriod` is `0` and `cliffPoint` is `null`
 
 ---
 
@@ -2038,10 +2045,10 @@ const { instructions } = await cpAmm.refreshVesting({
 
 **Notes**
 
-- Call this function to update the vesting state and unlock available liquidity
-- Should be called periodically to ensure liquidity is properly unlocked
+- Needed only before withdrawing liquidity that a vesting account has released but the position still counts as vested
+- A position's inner vesting needs no refresh: removing, locking and splitting liquidity release it
 - If all liquidity is unlocked, the vesting account is closed and its rent goes to the owner
-- Must be called before removing liquidity if position has vesting accounts
+- `removeLiquidity` and `removeAllLiquidity` add this instruction themselves when `vestings` is not empty
 
 ---
 
@@ -3718,6 +3725,7 @@ console.log(`Initial liquidity: ${liquidityDelta.toString()}`);
 
 - This function calculates the correct initial price and liquidity based on the token amounts
 - Both token amounts must be greater than zero
+- For `CollectFeeMode.Compounding` there is no price range: `initSqrtPrice` is the square root of `tokenBAmount / tokenAAmount`, whatever `minSqrtPrice` and `maxSqrtPrice` are
 - The function handles Token2022 transfer fees if token info is provided
 
 ---
@@ -3776,6 +3784,7 @@ console.log(`Liquidity delta: ${liquidityDelta.toString()}`);
 - Only supports single-sided deposits where `initSqrtPrice` equals `minSqrtPrice`
 - Throws an error if `initSqrtPrice` does not equal `minSqrtPrice`
 - Handles Token2022 transfer fees if token info is provided
+- Throws `InvalidCollectFeeModeError` for `CollectFeeMode.Compounding`, because such a pool always takes both tokens
 
 ---
 
@@ -4396,6 +4405,10 @@ Calculates the parameters needed for dynamic fee. This function will always retu
 - Configures volatility-based fee parameters
 - Sets maximum price change thresholds
 - Calculates variable fee control parameters
+
+**Throws**
+
+`InvalidDynamicFeeParametersError` if `maxPriceChangeBps` is too small to give valid parameters.
 
 ---
 

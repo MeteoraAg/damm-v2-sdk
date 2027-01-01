@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   CollectFeeMode,
   CpAmm,
+  getAmountAFromLiquidityDelta,
+  getAmountBFromLiquidityDelta,
   getLiquidityDeltaFromAmountA,
   getLiquidityDeltaFromAmountB,
+  MathOverflowError,
+  Rounding,
+  U128_MAX,
 } from "../src";
 import { createSvmRpc, initializeSVM } from "./helpers";
 
@@ -91,5 +96,26 @@ describe("Liquidity delta", () => {
         collectFeeMode,
       ),
     });
+  });
+
+  it("amounts from liquidity refuse a result over u64", () => {
+    expect(() =>
+      getAmountAFromLiquidityDelta(
+        sqrtMinPrice,
+        sqrtMaxPrice,
+        U128_MAX,
+        Rounding.Up,
+        collectFeeMode,
+      ),
+    ).toThrow(MathOverflowError);
+    expect(() =>
+      getAmountBFromLiquidityDelta(
+        sqrtMinPrice,
+        sqrtMaxPrice,
+        U128_MAX,
+        Rounding.Up,
+        collectFeeMode,
+      ),
+    ).toThrow(MathOverflowError);
   });
 });

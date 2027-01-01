@@ -1,4 +1,5 @@
 import { BASIS_POINT_MAX, ONE_Q64 } from "../../../constants";
+import { MathOverflowError } from "../../../errors";
 import { pow } from "../../utilsMath";
 
 /**
@@ -30,6 +31,12 @@ export function getFeeNumeratorOnExponentialFeeScheduler(
   reductionFactor: bigint,
   period: number,
 ): bigint {
+  if (reductionFactor > BigInt(BASIS_POINT_MAX)) {
+    throw new MathOverflowError(
+      `reductionFactor must not be greater than ${BASIS_POINT_MAX}`,
+    );
+  }
+
   if (period === 0) {
     return cliffFeeNumerator;
   }

@@ -48,9 +48,10 @@ export enum Rounding {
   Down,
 }
 
+/** @deprecated Use `ActivationType`. */
 export enum ActivationPoint {
-  Timestamp,
   Slot,
+  Timestamp,
 }
 
 export enum BaseFeeMode {

@@ -631,16 +631,25 @@ export function validateLockPositionParams(params: {
   periodFrequency: bigint;
   cliffUnlockLiquidity: bigint;
   liquidityPerPeriod: bigint;
+  /** `null` for a schedule that starts now. Not checked when it is omitted. */
+  cliffPoint?: bigint | null;
 }): void {
   const {
     numberOfPeriod,
     periodFrequency,
     cliffUnlockLiquidity,
     liquidityPerPeriod,
+    cliffPoint,
   } = params;
 
   if (numberOfPeriod < 0) {
     throw new InvalidVestingInfoError("numberOfPeriod must be >= 0");
+  }
+
+  if (numberOfPeriod === 0 && cliffPoint === null) {
+    throw new InvalidVestingInfoError(
+      "numberOfPeriod must be greater than 0 without a cliffPoint",
+    );
   }
 
   if (numberOfPeriod > 0) {

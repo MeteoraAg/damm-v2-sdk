@@ -8,19 +8,24 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   ActivationType,
+  AmountIsZeroError,
   BaseFeeMode,
+  calculateTransferFeeIncludedAmount,
   CollectFeeMode,
   CpAmm,
   derivePositionNftAccount,
   getBaseFeeParams,
   getDynamicFeeParams,
+  MathOverflowError,
   SwapMode,
+  U64_MAX,
 } from "../src";
 import {
   advanceTimeBy,
   createAndFundWallet,
   createSvmRpc,
   DECIMALS,
+  expectProgramError,
   getBalance,
   getPool,
   initializeSVM,
@@ -273,4 +278,207 @@ describe("Quotes match the program", () => {
       }
     },
   );
+});
+
+describe("Quotes that the program refuses", () => {
+  /** A pool at its minimum price, which holds only token A. */
+  async function setup(transferFeeBasisPoints: number) {
+    const tokenProgram = TOKEN_2022_PROGRAM_ADDRESS;
+    const svm = initializeSVM();
+    const root = await createAndFundWallet(svm);
+    const { poolCreator, tokenAMint, tokenBMint } = await setupTestContext(
+      svm,
+      root,
+      true,
+      [
+        {
+          type: "TransferFeeConfig",
+          transferFeeBasisPoints,
+          maximumFee: AMOUNT,
+        },
+      ],
+    );
+    const rpc = createSvmRpc(svm);
+    const ammInstance = new CpAmm(rpc);
+    const tokenInfo = async (mint: Address) => ({
+      mint: await fetchMint(rpc, mint),
+      currentEpoch: 0n,
+    });
+    const tokenAInfo = await tokenInfo(tokenAMint);
+    const tokenBInfo = await tokenInfo(tokenBMint);
+
+    const positionNft = await generateKeyPairSigner();
+    const { instructions, pool, position } = await ammInstance.createCustomPool(
+      {
+        payer: poolCreator,
+        creator: poolCreator.address,
+        positionNft,
+        tokenAMint,
+        tokenBMint,
+        tokenAAmount: AMOUNT,
+        tokenBAmount: 0n,
+        sqrtMinPrice: SQRT_MIN_PRICE,
+        sqrtMaxPrice: SQRT_MAX_PRICE,
+        initSqrtPrice: SQRT_MIN_PRICE,
+        liquidityDelta: ammInstance.preparePoolCreationSingleSide({
+          tokenAAmount: AMOUNT,
+          initSqrtPrice: SQRT_MIN_PRICE,
+          minSqrtPrice: SQRT_MIN_PRICE,
+          maxSqrtPrice: SQRT_MAX_PRICE,
+          tokenAInfo,
+          collectFeeMode: CollectFeeMode.BothToken,
+        }),
+        poolFees: {
+          baseFee: getBaseFeeParams({
+            baseFeeMode: BaseFeeMode.FeeTimeSchedulerLinear,
+            feeTimeSchedulerParam: {
+              startingFeeBps: 100,
+              endingFeeBps: 100,
+              numberOfPeriod: 0,
+              totalDuration: 0,
+            },
+          }),
+          compoundingFeeBps: 0,
+          padding: 0,
+          dynamicFee: null,
+        },
+        hasAlphaVault: false,
+        activationType: ActivationType.Timestamp,
+        collectFeeMode: CollectFeeMode.BothToken,
+        activationPoint: null,
+        tokenAProgram: tokenProgram,
+        tokenBProgram: tokenProgram,
+      },
+    );
+    await sendTransaction(svm, instructions, poolCreator);
+
+    const { tokenAVault, tokenBVault } = getPool(svm, pool);
+    const poolAccounts = {
+      pool,
+      tokenAMint,
+      tokenBMint,
+      tokenAVault,
+      tokenBVault,
+      tokenAProgram: tokenProgram,
+      tokenBProgram: tokenProgram,
+    };
+    const quoteParams = (inputTokenMint: Address) => ({
+      inputTokenMint,
+      slippage: 0,
+      currentPoint: svm.getClock().unixTimestamp,
+      poolState: getPool(svm, pool),
+      inputTokenInfo: inputTokenMint === tokenAMint ? tokenAInfo : tokenBInfo,
+      outputTokenInfo: inputTokenMint === tokenAMint ? tokenBInfo : tokenAInfo,
+      tokenADecimal: DECIMALS,
+      tokenBDecimal: DECIMALS,
+      hasReferral: false,
+    });
+    const swap = async (
+      inputTokenMint: Address,
+      swapMode: SwapMode.ExactIn | SwapMode.PartialFill,
+      amountIn: bigint,
+    ) => {
+      const { instructions } = await ammInstance.swap2({
+        ...poolAccounts,
+        swapMode,
+        amountIn,
+        minimumAmountOut: 0n,
+        payer: poolCreator,
+        inputTokenMint,
+        outputTokenMint:
+          inputTokenMint === tokenAMint ? tokenBMint : tokenAMint,
+        referralTokenAccount: null,
+      });
+      await sendTransaction(svm, instructions, poolCreator);
+    };
+
+    return {
+      svm,
+      ammInstance,
+      poolCreator,
+      position,
+      positionNft: positionNft.address,
+      poolAccounts,
+      tokenAMint,
+      tokenBMint,
+      tokenAInfo,
+      quoteParams,
+      swap,
+    };
+  }
+
+  it("an input that the transfer fee takes whole", async () => {
+    const { ammInstance, tokenBMint, quoteParams, swap } = await setup(137);
+    for (const swapMode of [SwapMode.ExactIn, SwapMode.PartialFill] as const) {
+      expect(() =>
+        ammInstance.getQuote2({
+          ...quoteParams(tokenBMint),
+          swapMode,
+          amountIn: 1n,
+        }),
+      ).toThrow(AmountIsZeroError);
+      await expectProgramError(() => swap(tokenBMint, swapMode, 1n), "0x1776");
+    }
+  });
+
+  it("a partial fill that consumes nothing", async () => {
+    const { ammInstance, tokenAMint, quoteParams, swap } = await setup(137);
+    expect(() =>
+      ammInstance.getQuote2({
+        ...quoteParams(tokenAMint),
+        swapMode: SwapMode.PartialFill,
+        amountIn: 1_000n,
+      }),
+    ).toThrow(AmountIsZeroError);
+    await expectProgramError(
+      () => swap(tokenAMint, SwapMode.PartialFill, 1_000n),
+      "0x1776",
+    );
+  });
+
+  it("a withdrawal of no tokens", async () => {
+    const {
+      svm,
+      ammInstance,
+      poolCreator,
+      position,
+      positionNft,
+      poolAccounts,
+    } = await setup(137);
+    const poolState = getPool(svm, poolAccounts.pool);
+    expect(() =>
+      ammInstance.getWithdrawQuote({
+        liquidityDelta: 1n,
+        sqrtPrice: poolState.sqrtPrice,
+        minSqrtPrice: poolState.sqrtMinPrice,
+        maxSqrtPrice: poolState.sqrtMaxPrice,
+        collectFeeMode: poolState.collectFeeMode,
+        tokenAAmount: poolState.tokenAAmount,
+        tokenBAmount: poolState.tokenBAmount,
+        liquidity: poolState.liquidity,
+      }),
+    ).toThrow(AmountIsZeroError);
+
+    const { instructions } = await ammInstance.removeLiquidity({
+      ...poolAccounts,
+      owner: poolCreator,
+      position,
+      positionNftAccount: await derivePositionNftAccount(positionNft),
+      liquidityDelta: 1n,
+      tokenAAmountThreshold: 0n,
+      tokenBAmountThreshold: 0n,
+      vestings: [],
+      currentPoint: svm.getClock().unixTimestamp,
+    });
+    await expectProgramError(async () => {
+      await sendTransaction(svm, instructions, poolCreator);
+    }, "0x1776");
+  });
+
+  it("a transfer fee included amount over u64", async () => {
+    const { tokenAInfo } = await setup(137);
+    expect(() =>
+      calculateTransferFeeIncludedAmount(U64_MAX, tokenAInfo.mint, 0n),
+    ).toThrow(MathOverflowError);
+  });
 });

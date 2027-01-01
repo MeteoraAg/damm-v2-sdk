@@ -7,7 +7,10 @@ import {
   DynamicFee,
   PoolStatus,
 } from "../types";
-import { DeprecatedBaseFeeModeError } from "../errors";
+import {
+  DeprecatedBaseFeeModeError,
+  InvalidDynamicFeeParametersError,
+} from "../errors";
 import {
   BASIS_POINT_MAX,
   BIN_STEP_BPS_DEFAULT,
@@ -19,6 +22,7 @@ import {
   FEE_DENOMINATOR,
   MAX_PRICE_CHANGE_BPS_DEFAULT,
   ONE_Q64,
+  U24_MAX,
 } from "../constants";
 import { getMaxFeeBps } from "../math";
 import Decimal from "decimal.js";
@@ -269,7 +273,7 @@ export function computeSqrtPriceStepBps(
  * @param baseFeeMode - Linear or exponential decay
  * @param numberOfPeriod - Number of fee reduction periods
  * @param priceMultiple - Target spot-price multiple from the initial price (e.g. 1000 for 1000x). Must be > 1.
- * @param schedulerExpirationDuration - Seconds after which the schedule expires to the ending fee regardless of price
+ * @param schedulerExpirationDuration - Seconds, or slots for a pool with slot activation, after which the schedule expires to the ending fee regardless of price
  * @returns BaseFee with the computed sqrtPriceStepBps encoded
  */
 export function getFeeMarketCapSchedulerParams(
@@ -443,6 +447,11 @@ export function getDynamicFeeParams(
 
   const maxVolatilityAccumulator = deltaBinId * BigInt(BASIS_POINT_MAX);
 
+  const tooSmall = `maxPriceChangeBps (${maxPriceChangeBps} bps) is too small for a base fee of ${baseFeeBps} bps`;
+  if (maxVolatilityAccumulator <= 0n) {
+    throw new InvalidDynamicFeeParametersError(tooSmall);
+  }
+
   const squareVfaBin =
     (maxVolatilityAccumulator * BigInt(BIN_STEP_BPS_DEFAULT)) ** 2n;
 
@@ -451,6 +460,10 @@ export function getDynamicFeeParams(
   const vFee = maxDynamicFeeNumerator * 100_000_000_000n - 99_999_999_999n;
 
   const variableFeeControl = vFee / squareVfaBin;
+
+  if (maxVolatilityAccumulator > U24_MAX || variableFeeControl > U24_MAX) {
+    throw new InvalidDynamicFeeParametersError(tooSmall);
+  }
 
   return {
     binStep: BIN_STEP_BPS_DEFAULT,

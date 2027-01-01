@@ -280,7 +280,7 @@ export function pendingPositionReward(
  * precision: (totalLiquidity * feePerTokenStore) >> 128
  * @param poolState - The pool state
  * @param positionState - The position state
- * @param currentTime - Slot or timestamp used to project reward accrual. Omit it to use the stored accumulator.
+ * @param currentTime - Unix timestamp in seconds, for every pool, used to project reward accrual. Omit it to use the stored accumulator.
  * @returns The unclaimed reward
  */
 export const getUnClaimLpFee = (
@@ -532,7 +532,7 @@ export function getUserRewardPending(
  * Projects the reward accumulator to `currentTime` before reading the checkpoint.
  * @param poolState - The pool state
  * @param rewardIndex - The reward slot
- * @param currentTime - Slot or timestamp
+ * @param currentTime - Unix timestamp in seconds, for every pool
  * @returns The withdrawable dead-liquidity reward
  */
 export function getDeadLiquidityReward(

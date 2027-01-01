@@ -22,6 +22,7 @@ import {
   derivePositionNftAccount,
   encodeDelegatePermissions,
   getTokenProgram,
+  InvalidParametersError,
   PositionDelegatePermission,
   U64_MAX,
 } from "../src";
@@ -236,6 +237,22 @@ describe("Delegate Position", () => {
     const nftAccount = getTokenAccount(svm, positionNftAccount);
     expect(isSome(nftAccount.delegate)).toBe(true);
     expect(unwrapOption(nftAccount.delegate)).toBe(delegate.address);
+  });
+
+  it("updateDelegatePermission rejects bits outside the permission flags", async () => {
+    const { position, positionNftAccount } = await createUserPosition();
+
+    for (const permission of [256, -1, 1.5]) {
+      await expect(
+        ammInstance.updateDelegatePermission({
+          owner: user,
+          position,
+          positionNftAccount,
+          delegate: delegate.address,
+          permission,
+        }),
+      ).rejects.toThrow(InvalidParametersError);
+    }
   });
 
   it("updateDelegatePermission uses the token account that holds the NFT", async () => {

@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## go [0.1.0] - [PR #138](https://github.com/MeteoraAg/damm-v2-sdk/pull/138)
+
+### Added
+
+- Added a Go SDK for DAMM v2 release 0.2.6, `github.com/MeteoraAg/damm-v2-sdk/go`. It is built on `solana-go` and released with tags of the form `go/v0.1.0`.
+- Added the `cpamm` package with the program's accounts, events, errors and instructions, generated from the same IDL as the TypeScript SDK. It leaves out the operator and admin instructions.
+- Added the `dammv2` package with a client that reads accounts and builds the instructions to create pools, swap, and manage positions, locks, delegates and rewards.
+- Added quotes for swaps, deposits, withdrawals and new pools, which match the TypeScript SDK and the program.
+- Added helpers for prices, slippage, base and dynamic fees, unclaimed fees and rewards, vesting, and Token-2022 transfer fees and scaled amounts.
+
 ## commons [0.1.0] - [PR #133](https://github.com/MeteoraAg/damm-v2-sdk/pull/133)
 
 ### Added

@@ -1,6 +1,6 @@
 # DAMM v2 SDK
 
-TypeScript SDK and Rust crate for the Meteora DAMM v2 program.
+TypeScript SDK, Rust crate and Go module for the Meteora DAMM v2 program.
 
 The function reference is in [docs.md](docs.md).
 
@@ -209,6 +209,17 @@ let quote = quote_exact_in(QuoteExactInParams {
     output_mint_data: &output_mint_account_data,
 })?;
 ```
+
+## Go
+
+The Go SDK in [go/](go) has account readers, instruction builders, quotes and
+helpers on top of [solana-go](https://github.com/gagliardetto/solana-go):
+
+```bash
+go get github.com/MeteoraAg/damm-v2-sdk/go@latest
+```
+
+Usage is in [go/README.md](go/README.md).
 
 ## CPI Example
 

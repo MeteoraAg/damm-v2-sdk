@@ -52,11 +52,13 @@
 		"clean": "rm -rf dist && rm -rf node_modules",
 		"start": "npm run build -- --watch",
 		"generate": "node codama.mjs",
+		"generate:go": "node go/codama.mjs && tsx go/dammv2/testdata/quotes.ts",
 		"test": "vitest run",
 		"check-types": "tsc --noEmit"
 	},
 	"devDependencies": {
 		"@codama/nodes-from-anchor": "^1.5.6",
+		"@codama/renderers-go": "^2.1.1",
 		"@codama/renderers-js": "^2.9.1",
 		"@solana/kit": "^8.6.0",
 		"@types/node": "^26.5.1",

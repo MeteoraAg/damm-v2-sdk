@@ -23,10 +23,10 @@ const (
 	// fixed fee.
 	BaseFeeModeRateLimiter
 	// BaseFeeModeMarketCapSchedulerLinear lowers the fee by a fixed step each
-	// time the price rises by a set amount.
+	// time the sqrt price rises by a fixed share of the initial one.
 	BaseFeeModeMarketCapSchedulerLinear
 	// BaseFeeModeMarketCapSchedulerExponential lowers the fee by a fixed share
-	// each time the price rises by a set amount.
+	// each time the sqrt price rises by a fixed share of the initial one.
 	BaseFeeModeMarketCapSchedulerExponential
 )
 

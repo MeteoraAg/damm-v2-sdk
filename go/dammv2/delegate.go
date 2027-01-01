@@ -28,6 +28,8 @@ const (
 	// into the owner's token accounts.
 	DelegatePermissionClaimRewardToOwner
 	DelegatePermissionLockPosition
+
+	allDelegatePermissions = DelegatePermissionLockPosition<<1 - 1
 )
 
 // UpdateDelegatePermissionParams are the parameters of
@@ -51,6 +53,9 @@ func (c *Client) UpdateDelegatePermission(params UpdateDelegatePermissionParams)
 	}
 	if params.Delegate.IsZero() {
 		return nil, fmt.Errorf("%w: delegate is not set", ErrInvalidParameter)
+	}
+	if params.Permission > allDelegatePermissions {
+		return nil, fmt.Errorf("%w: unknown delegate permission in %b", ErrInvalidParameter, params.Permission)
 	}
 	// The delegate is never given the NFT itself, so the approved amount is 0.
 	approve, err := token2022.NewApproveInstruction(0, call.NFTAccount, params.Delegate, call.Owner, nil).ValidateAndBuild()

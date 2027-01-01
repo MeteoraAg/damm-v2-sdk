@@ -60,7 +60,9 @@ if (
   idl.instructions.length - withoutOperators.length !==
   operatorInstructions.size
 ) {
-  throw new Error("An operator instruction is missing from the IDL");
+  throw new Error(
+    `The IDL misses one of ${[...operatorInstructions].join(", ")}`,
+  );
 }
 idl.instructions = withoutOperators;
 idl.accounts = idl.accounts.filter(({ name }) => accounts.has(name));

@@ -247,6 +247,45 @@ func TestQuoteNewCompoundingPoolUsesBothAmounts(t *testing.T) {
 	}
 }
 
+func TestQuoteNewCompoundingPoolTooSmall(t *testing.T) {
+	_, err := dammv2.QuoteNewPool(dammv2.QuoteNewPoolParams{CollectFeeMode: dammv2.CollectFeeModeCompounding, AmountA: 1, AmountB: 77})
+	if !errors.Is(err, dammv2.ErrInvalidParameter) {
+		t.Errorf("error %v", err)
+	}
+}
+
+func TestQuoteWithdrawTooSmall(t *testing.T) {
+	var pool cpamm.Pool
+	if err := bin.NewBorshDecoder(readQuoteVectors(t).Pools[0].Account).Decode(&pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dammv2.QuoteWithdraw(pool, big.NewInt(1), dammv2.TransferFees{}); !errors.Is(err, dammv2.ErrInvalidParameter) {
+		t.Errorf("error %v", err)
+	}
+}
+
+// Of 7,327, a transfer fee of half leaves the pool 3,663. Sending 7,326 is enough
+// for that.
+func TestQuotePartialFillInput(t *testing.T) {
+	var pool cpamm.Pool
+	if err := bin.NewBorshDecoder(readQuoteVectors(t).Pools[0].Account).Decode(&pool); err != nil {
+		t.Fatal(err)
+	}
+	fee := token2022.TransferFee{TransferFeeBasisPoints: 5_000, MaximumFee: math.MaxUint64}
+	for mode, want := range map[dammv2.SwapMode]uint64{dammv2.SwapModeExactIn: 7_327, dammv2.SwapModePartialFill: 7_326} {
+		quote, err := dammv2.QuoteSwap(dammv2.QuoteSwapParams{
+			Pool: pool, InputMint: pool.TokenAMint, Mode: mode, Amount: 7_327, CurrentPoint: pool.ActivationPoint,
+			TransferFees: dammv2.TransferFees{TokenA: fee},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if quote.AmountIn != want {
+			t.Errorf("mode %d takes %d, want %d", mode, quote.AmountIn, want)
+		}
+	}
+}
+
 func TestQuoteSwapRejects(t *testing.T) {
 	var pool cpamm.Pool
 	if err := bin.NewBorshDecoder(readQuoteVectors(t).Pools[0].Account).Decode(&pool); err != nil {

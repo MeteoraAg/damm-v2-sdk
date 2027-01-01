@@ -73,6 +73,9 @@ func QuoteWithdraw(pool cpamm.Pool, liquidityDelta *big.Int, fees TransferFees) 
 	if err != nil {
 		return LiquidityQuote{}, err
 	}
+	if amountA == 0 && amountB == 0 {
+		return LiquidityQuote{}, fmt.Errorf("%w: the liquidity is too small to return any tokens", ErrInvalidParameter)
+	}
 	quote := LiquidityQuote{LiquidityDelta: new(big.Int).Set(liquidityDelta)}
 	if quote.AmountA, err = fees.TokenA.CalculatePostFeeAmount(amountA); err != nil {
 		return LiquidityQuote{}, err
@@ -91,7 +94,7 @@ type QuoteNewPoolParams struct {
 	// pool does not use them.
 	SqrtMinPrice, SqrtMaxPrice *big.Int
 	// InitSqrtPrice defaults to the price at which both amounts are used in
-	// full.
+	// full, if neither token has a transfer fee.
 	InitSqrtPrice *big.Int
 	TransferFees  TransferFees
 }
@@ -111,7 +114,8 @@ func QuoteNewPool(params QuoteNewPoolParams) (NewPoolQuote, error) {
 	if sqrtMaxPrice == nil {
 		sqrtMaxPrice = MaxSqrtPrice()
 	}
-	if sqrtMinPrice.Sign() <= 0 || sqrtMinPrice.Cmp(sqrtMaxPrice) >= 0 {
+	isCompounding := params.CollectFeeMode == CollectFeeModeCompounding
+	if !isCompounding && (sqrtMinPrice.Sign() <= 0 || sqrtMinPrice.Cmp(sqrtMaxPrice) >= 0) {
 		return NewPoolQuote{}, fmt.Errorf("%w: the price range is empty", ErrInvalidParameter)
 	}
 	sqrtPrice := params.InitSqrtPrice
@@ -119,7 +123,7 @@ func QuoteNewPool(params QuoteNewPoolParams) (NewPoolQuote, error) {
 		if params.AmountA == 0 || params.AmountB == 0 {
 			return NewPoolQuote{}, fmt.Errorf("%w: one amount does not set a price", ErrInvalidParameter)
 		}
-		if params.CollectFeeMode == CollectFeeModeCompounding {
+		if isCompounding {
 			var err error
 			if sqrtPrice, err = sqrtPriceOf(params.AmountA, params.AmountB); err != nil {
 				return NewPoolQuote{}, err
@@ -135,6 +139,9 @@ func QuoteNewPool(params QuoteNewPoolParams) (NewPoolQuote, error) {
 	liquidity, err := maxLiquidity(curve, params.AmountA, params.AmountB, params.TransferFees)
 	if err != nil {
 		return NewPoolQuote{}, err
+	}
+	if isCompounding && liquidity.Cmp(DeadLiquidity()) <= 0 {
+		return NewPoolQuote{}, fmt.Errorf("%w: liquidity of %s is too small", ErrInvalidParameter, liquidity)
 	}
 	deposit, err := depositQuote(curve, liquidity, params.TransferFees)
 	return NewPoolQuote{LiquidityQuote: deposit, InitSqrtPrice: sqrtPrice}, err

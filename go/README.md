@@ -36,8 +36,10 @@ Reads use the `confirmed` commitment. Pass
 
 Builders take accounts that were read before, such as the pool, and return
 `[]solana.Instruction`. They create missing token accounts, wrap the SOL that is
-paid, and close the wrapped SOL account at the end. Nothing is sent, so add the
-instructions to a transaction, sign it and send it:
+paid, and close the wrapped SOL account at the end. SOL that the wallet holds
+wrapped already is not counted, and is unwrapped too.
+
+Nothing is sent, so add the instructions to a transaction, sign it and send it:
 
 ```go
 func send(ctx context.Context, rpcClient *rpc.Client, wsClient *ws.Client, instructions []solana.Instruction, payer solana.PrivateKey, signers ...solana.PrivateKey) (solana.Signature, error) {

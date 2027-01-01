@@ -108,7 +108,8 @@ func QuoteSwap(params QuoteSwapParams) (SwapQuote, error) {
 		return SwapQuote{}, err
 	}
 	amountIn := params.Amount
-	if result.AmountLeft > 0 {
+	// What a partial fill takes is rounded again, also when it uses everything.
+	if params.Mode == SwapModePartialFill {
 		if amountIn, err = includeTransferFee(inputFee, result.IncludedFeeInputAmount); err != nil {
 			return SwapQuote{}, err
 		}

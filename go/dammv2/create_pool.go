@@ -233,10 +233,11 @@ func (s PoolSettings) withDefaults() (PoolSettings, error) {
 	if s.ActivationType > ActivationTypeTimestamp {
 		return s, fmt.Errorf("%w: unknown activation type %d", ErrInvalidParameter, s.ActivationType)
 	}
-	if s.SqrtMinPrice.Cmp(MinSqrtPrice()) < 0 || s.SqrtMaxPrice.Cmp(maxSqrtPrice) > 0 || s.SqrtMinPrice.Cmp(s.SqrtMaxPrice) >= 0 {
+	isCompounding := s.CollectFeeMode == CollectFeeModeCompounding
+	if !isCompounding && (s.SqrtMinPrice.Cmp(MinSqrtPrice()) < 0 || s.SqrtMaxPrice.Cmp(maxSqrtPrice) > 0 || s.SqrtMinPrice.Cmp(s.SqrtMaxPrice) >= 0) {
 		return s, fmt.Errorf("%w: price range %s to %s", ErrInvalidParameter, s.SqrtMinPrice, s.SqrtMaxPrice)
 	}
-	if s.CollectFeeMode != CollectFeeModeCompounding && s.PoolFees.CompoundingFeeBps != 0 {
+	if !isCompounding && s.PoolFees.CompoundingFeeBps != 0 {
 		return s, fmt.Errorf("%w: only a compounding pool has a compounding fee", ErrInvalidParameter)
 	}
 	if s.PoolFees.CompoundingFeeBps > BasisPointMax {

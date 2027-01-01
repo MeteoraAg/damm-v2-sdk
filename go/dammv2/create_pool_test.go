@@ -34,6 +34,12 @@ func TestCreateCustomPoolRefused(t *testing.T) {
 	if _, err := client.CreateCustomPool(context.Background(), valid()); err != nil {
 		t.Fatal(err)
 	}
+	compounding := valid()
+	compounding.CollectFeeMode = dammv2.CollectFeeModeCompounding
+	compounding.SqrtMinPrice, compounding.SqrtMaxPrice = new(big.Int), oneQ64
+	if _, err := client.CreateCustomPool(context.Background(), compounding); err != nil {
+		t.Errorf("compounding pool with the range of an existing one: %v", err)
+	}
 	tests := []struct {
 		name   string
 		change func(*dammv2.CreateCustomPoolParams)

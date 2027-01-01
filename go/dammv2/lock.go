@@ -94,6 +94,9 @@ func (p LockPositionParams) schedule() (cpamm.VestingParameters, error) {
 	if cliff.Sign() == 0 && p.NumberOfPeriod == 0 {
 		return cpamm.VestingParameters{}, fmt.Errorf("%w: the schedule locks no liquidity", ErrInvalidParameter)
 	}
+	if p.CliffPoint == nil && p.NumberOfPeriod == 0 {
+		return cpamm.VestingParameters{}, fmt.Errorf("%w: a schedule without periods needs a cliff point", ErrInvalidParameter)
+	}
 	return cpamm.VestingParameters{
 		CliffPoint:           p.CliffPoint,
 		PeriodFrequency:      p.PeriodFrequency,

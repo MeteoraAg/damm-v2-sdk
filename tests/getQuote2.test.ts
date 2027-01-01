@@ -15,6 +15,7 @@ import {
   getBaseFeeParams,
   getTokenProgram,
   InitializeCustomizeablePoolParams,
+  MathOverflowError,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   PoolFeesParams,
@@ -346,6 +347,22 @@ describe("getQuote2", () => {
         quote.protocolFee +
         quote.referralFee;
       expect(totalFee).toBeGreaterThan(0n);
+    });
+
+    it("ExactOut: refuses an input amount over u64", () => {
+      expect(() =>
+        ammInstance.getQuote2({
+          inputTokenMint: poolState.tokenBMint,
+          slippage: 0,
+          currentPoint: svm.getClock().unixTimestamp,
+          poolState: { ...poolState, tokenBAmount: U64_MAX },
+          tokenADecimal: DECIMALS,
+          tokenBDecimal: DECIMALS,
+          hasReferral: false,
+          swapMode: SwapMode.ExactOut,
+          amountOut: poolState.tokenAAmount / 2n,
+        }),
+      ).toThrow(MathOverflowError);
     });
 
     it("ExactOut: returns valid quote for compounding pool", async () => {

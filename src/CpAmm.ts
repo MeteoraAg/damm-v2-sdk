@@ -23,7 +23,12 @@ import {
   getApproveInstruction,
 } from "@solana-program/token-2022";
 
-import { AmountIsZeroError, DepositTokenNotAcceptedError } from "./errors";
+import {
+  AmountIsZeroError,
+  DepositTokenNotAcceptedError,
+  InvalidCollectFeeModeError,
+  InvalidParametersError,
+} from "./errors";
 import {
   AddLiquidityParams,
   BuildAddLiquidityParams,
@@ -81,6 +86,7 @@ import {
   InitializeAndFundReward,
   BaseFeeMode,
   CollectFeeMode,
+  PositionDelegatePermission,
   DecodedPoolFees,
   WithdrawDeadLiquidityRewardParams,
   UpdateDelegatePermissionParams,
@@ -164,6 +170,7 @@ import {
   validateRewardIndex,
   validateRewardDuration,
   validateNotNativeMintToken2022,
+  encodeDelegatePermissions,
 } from "./helpers";
 import { getTemporaryWrappedSolAccount } from "./helpers/temporaryWrappedSol";
 import { withRemainingAccounts } from "./helpers/remainingAccounts";
@@ -174,6 +181,7 @@ import {
   getAmountBFromLiquidityDelta,
   getLiquidityDeltaFromAmountA,
   getLiquidityDeltaFromAmountB,
+  getSqrtPriceFromAmountsForCompoundingLiquidity,
   swapQuoteExactInput,
   swapQuoteExactOutput,
   swapQuotePartialInput,
@@ -2018,6 +2026,10 @@ export class CpAmm {
       liquidity,
     );
 
+    if (amountA === 0n && amountB === 0n) {
+      throw new AmountIsZeroError("Withdraw amounts are zero");
+    }
+
     return {
       liquidityDelta,
       outAmountA: tokenATokenInfo
@@ -2052,6 +2064,12 @@ export class CpAmm {
       tokenAInfo,
       collectFeeMode,
     } = params;
+
+    if (collectFeeMode === CollectFeeMode.Compounding) {
+      throw new InvalidCollectFeeModeError(
+        "A compounding pool takes both tokens, use preparePoolCreationParams",
+      );
+    }
 
     if (initSqrtPrice !== minSqrtPrice) {
       throw new Error("Only support single side for base token.");
@@ -2098,12 +2116,24 @@ export class CpAmm {
       throw new Error("Invalid input amount");
     }
 
-    const initSqrtPrice = calculateInitSqrtPrice(
-      tokenAAmount,
-      tokenBAmount,
-      minSqrtPrice,
-      maxSqrtPrice,
-    );
+    let initSqrtPrice: bigint;
+    if (collectFeeMode === CollectFeeMode.Compounding) {
+      if (tokenAAmount === 0n || tokenBAmount === 0n) {
+        throw new AmountIsZeroError("Amount cannot be zero");
+      }
+      // A compounding pool has no price range
+      initSqrtPrice = getSqrtPriceFromAmountsForCompoundingLiquidity(
+        tokenAAmount,
+        tokenBAmount,
+      );
+    } else {
+      initSqrtPrice = calculateInitSqrtPrice(
+        tokenAAmount,
+        tokenBAmount,
+        minSqrtPrice,
+        maxSqrtPrice,
+      );
+    }
 
     const liquidityDelta = this.getLiquidityDelta({
       maxAmountTokenA: tokenAAmount,
@@ -2547,6 +2577,21 @@ export class CpAmm {
   ): TxBuilder {
     const { owner, position, positionNftAccount, delegate, permission } =
       params;
+
+    const permissionMask = encodeDelegatePermissions(
+      Object.values(PositionDelegatePermission).filter(
+        (flag) => typeof flag === "number",
+      ),
+    );
+    if (
+      !Number.isInteger(permission) ||
+      permission < 0 ||
+      permission > permissionMask
+    ) {
+      throw new InvalidParametersError(
+        `permission must be an integer from 0 to ${permissionMask}`,
+      );
+    }
 
     const updateDelegatePermissionIx = getUpdateDelegatePermissionInstruction({
       ...(await this.programAccounts()),
@@ -3150,6 +3195,7 @@ export class CpAmm {
       periodFrequency: params.periodFrequency,
       cliffUnlockLiquidity: params.cliffUnlockLiquidity,
       liquidityPerPeriod: params.liquidityPerPeriod,
+      cliffPoint: params.cliffPoint,
     });
 
     const {

@@ -11,15 +11,20 @@ import {
 } from "../src/constants";
 import {
   InvalidCompoundingFeeBpsError,
+  InvalidDynamicFeeParametersError,
   InvalidRewardIndexError,
   MathOverflowError,
 } from "../src/errors";
 import type { RewardInfo } from "../src/generated";
 import {
+  bpsToFeeNumerator,
   calculatePositionFeeOrReward,
+  encodeFeeMarketCapSchedulerParams,
+  encodeFeeTimeSchedulerParams,
   getAvailableVestingLiquidity,
   getBaseFeeParams,
   getDeadLiquidityReward,
+  getDynamicFeeParams,
   getRewardInfo,
   getUnClaimLpFee,
   getUserRewardPending,
@@ -138,6 +143,54 @@ function pendingReward(params: {
     0n,
   );
 }
+
+describe("base fee and dynamic fee limits", () => {
+  const reductionFactor = 10_001n;
+
+  it.each([
+    [
+      "time",
+      encodeFeeTimeSchedulerParams(
+        bpsToFeeNumerator(2500),
+        10,
+        1n,
+        reductionFactor,
+        BaseFeeMode.FeeTimeSchedulerExponential,
+      ),
+    ],
+    [
+      "market cap",
+      encodeFeeMarketCapSchedulerParams(
+        bpsToFeeNumerator(2500),
+        10,
+        1,
+        1,
+        reductionFactor,
+        BaseFeeMode.FeeMarketCapSchedulerExponential,
+      ),
+    ],
+  ])(
+    "rejects a reduction factor over 10000 in an exponential %s scheduler",
+    (_, data) => {
+      expect(() =>
+        validatePoolFees(
+          { ...staticFees(0), baseFee: { data } },
+          CollectFeeMode.BothToken,
+          ActivationType.Timestamp,
+        ),
+      ).toThrow(MathOverflowError);
+    },
+  );
+
+  it.each([1, 3])(
+    "getDynamicFeeParams rejects a max price change of %i bps",
+    (maxPriceChangeBps) => {
+      expect(() => getDynamicFeeParams(25, maxPriceChangeBps)).toThrow(
+        InvalidDynamicFeeParametersError,
+      );
+    },
+  );
+});
 
 describe("compounding fee validation", () => {
   it("accepts compounding fee bps 0", () => {

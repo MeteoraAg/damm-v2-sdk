@@ -1,6 +1,26 @@
 import Decimal from "decimal.js";
 import { Rounding } from "../types";
-import { MAX, MAX_EXPONENTIAL, ONE_Q64, SCALE_OFFSET } from "../constants";
+import {
+  MAX,
+  MAX_EXPONENTIAL,
+  ONE_Q64,
+  SCALE_OFFSET,
+  U64_MAX,
+} from "../constants";
+import { MathOverflowError } from "../errors";
+
+/**
+ * Checks that a token amount fits in a u64
+ * @param amount - The token amount
+ * @returns The amount
+ * @throws {MathOverflowError} If the amount is over U64_MAX
+ */
+export function assertU64Amount(amount: bigint): bigint {
+  if (amount > U64_MAX) {
+    throw new MathOverflowError("Token amount does not fit in a u64");
+  }
+  return amount;
+}
 
 /**
  * Multiplies two numbers and divides by a denominator, rounding up or down

@@ -30,6 +30,7 @@ import {
   getLiquidityHandler,
   getNextSqrtPriceForCompoundingLiquidity,
 } from "./liquidity";
+import { assertU64Amount } from "./utilsMath";
 
 /**
  * Applies the swap result to the pool state
@@ -474,6 +475,10 @@ export function swapQuoteExactInput(
     ).amount;
   }
 
+  if (actualAmountIn === 0n) {
+    throw new AmountIsZeroError("Amount in after transfer fee is 0");
+  }
+
   const swapResult = getSwapResultFromExactInput(
     pool,
     actualAmountIn,
@@ -583,6 +588,9 @@ export function swapQuoteExactOutput(
     ).amount;
   }
 
+  assertU64Amount(actualAmountOut);
+  assertU64Amount(actualAmountIn);
+
   const maximumAmountIn = getAmountWithSlippage(
     actualAmountIn,
     slippage,
@@ -658,6 +666,10 @@ export function swapQuotePartialInput(
     ).amount;
   }
 
+  if (actualAmountIn === 0n) {
+    throw new AmountIsZeroError("Amount in after transfer fee is 0");
+  }
+
   const swapResult = getSwapResultFromPartialInput(
     pool,
     actualAmountIn,
@@ -665,6 +677,10 @@ export function swapQuotePartialInput(
     tradeDirection,
     currentPoint,
   );
+
+  if (swapResult.includedFeeInputAmount === 0n) {
+    throw new AmountIsZeroError("Consumed amount in is 0");
+  }
 
   let actualAmountOut = swapResult.outputAmount;
   if (outputTokenInfo) {

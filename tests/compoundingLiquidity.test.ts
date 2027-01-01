@@ -15,6 +15,7 @@ import {
   getBaseFeeParams,
   getTokenProgram,
   InitializeCustomizeablePoolParams,
+  InvalidCollectFeeModeError,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   PoolFeesParams,
@@ -185,6 +186,73 @@ describe("Compounding liquidity", () => {
       removeAllLiquidityParams,
     );
     await sendTransaction(svm, removeAllLiquidityTx.instructions, creator);
+  });
+
+  it("takes the initial price from the amounts, not from a price range", async () => {
+    const tokenAAmount = BigInt(10 * 10 ** DECIMALS);
+    const tokenBAmount = BigInt(1000 * 10 ** DECIMALS);
+    const { initSqrtPrice, liquidityDelta } =
+      ammInstance.preparePoolCreationParams({
+        tokenAAmount,
+        tokenBAmount,
+        minSqrtPrice: 1n << 63n,
+        maxSqrtPrice: 1n << 65n,
+        collectFeeMode: CollectFeeMode.Compounding,
+      });
+    expect(initSqrtPrice).toBe(10n << 64n);
+
+    const positionNft = await generateKeyPairSigner();
+    const { instructions, pool } = await ammInstance.createCustomPool({
+      payer,
+      creator: creator.address,
+      positionNft,
+      tokenAMint: tokenX,
+      tokenBMint: tokenY,
+      tokenAAmount,
+      tokenBAmount,
+      sqrtMinPrice: MIN_SQRT_PRICE,
+      sqrtMaxPrice: MAX_SQRT_PRICE,
+      liquidityDelta,
+      initSqrtPrice,
+      poolFees: {
+        baseFee: getBaseFeeParams({
+          baseFeeMode: BaseFeeMode.FeeTimeSchedulerLinear,
+          feeTimeSchedulerParam: {
+            startingFeeBps: 2500,
+            endingFeeBps: 2500,
+            numberOfPeriod: 0,
+            totalDuration: 0,
+          },
+        }),
+        compoundingFeeBps: 5000,
+        padding: 0,
+        dynamicFee: null,
+      },
+      hasAlphaVault: false,
+      activationType: 1,
+      collectFeeMode: CollectFeeMode.Compounding,
+      activationPoint: null,
+      tokenAProgram: TOKEN_PROGRAM_ADDRESS,
+      tokenBProgram: TOKEN_PROGRAM_ADDRESS,
+    });
+    await sendTransaction(svm, instructions, payer);
+
+    const poolState = getPool(svm, pool);
+    expect(poolState.sqrtPrice).toBe(initSqrtPrice);
+    expect(poolState.tokenAAmount).toBeLessThanOrEqual(tokenAAmount);
+    expect(poolState.tokenBAmount).toBeLessThanOrEqual(tokenBAmount);
+  });
+
+  it("has no single sided pool creation", () => {
+    expect(() =>
+      ammInstance.preparePoolCreationSingleSide({
+        tokenAAmount: 1_000_000n,
+        initSqrtPrice: 1n << 64n,
+        minSqrtPrice: 1n << 64n,
+        maxSqrtPrice: 1n << 65n,
+        collectFeeMode: CollectFeeMode.Compounding,
+      }),
+    ).toThrow(InvalidCollectFeeModeError);
   });
 
   it("creates a compounding pool with zero compounding fee bps", async () => {

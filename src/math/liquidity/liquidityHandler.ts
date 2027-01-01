@@ -9,6 +9,7 @@ import {
   TradeDirection,
 } from "../../types";
 import { U64_MAX } from "../../constants";
+import { assertU64Amount } from "../utilsMath";
 
 import {
   getInitialCompoundingPoolInformation,
@@ -388,23 +389,29 @@ export function getAmountAFromLiquidityDelta(
 ): bigint {
   if (collectFeeMode === CollectFeeMode.Compounding) {
     if (tokenAAmount !== undefined && liquidity !== undefined) {
-      return getAmountAFromLiquidityDeltaForCompoundingLiquidity(
-        liquidityDelta,
-        tokenAAmount,
-        liquidity,
-        rounding,
+      return assertU64Amount(
+        getAmountAFromLiquidityDeltaForCompoundingLiquidity(
+          liquidityDelta,
+          tokenAAmount,
+          liquidity,
+          rounding,
+        ),
       );
     }
-    return getPoolCreationAmountAFromLiquidityDeltaForCompoundingLiquidity(
-      sqrtPrice,
-      liquidityDelta,
+    return assertU64Amount(
+      getPoolCreationAmountAFromLiquidityDeltaForCompoundingLiquidity(
+        sqrtPrice,
+        liquidityDelta,
+      ),
     );
   }
-  return getAmountAFromLiquidityDeltaForConcentratedLiquidity(
-    sqrtPrice,
-    sqrtMaxPrice,
-    liquidityDelta,
-    rounding,
+  return assertU64Amount(
+    getAmountAFromLiquidityDeltaForConcentratedLiquidity(
+      sqrtPrice,
+      sqrtMaxPrice,
+      liquidityDelta,
+      rounding,
+    ),
   );
 }
 
@@ -433,22 +440,28 @@ export function getAmountBFromLiquidityDelta(
 ): bigint {
   if (collectFeeMode === CollectFeeMode.Compounding) {
     if (tokenBAmount !== undefined && liquidity !== undefined) {
-      return getAmountBFromLiquidityDeltaForCompoundingLiquidity(
-        liquidityDelta,
-        tokenBAmount,
-        liquidity,
-        rounding,
+      return assertU64Amount(
+        getAmountBFromLiquidityDeltaForCompoundingLiquidity(
+          liquidityDelta,
+          tokenBAmount,
+          liquidity,
+          rounding,
+        ),
       );
     }
-    return getPoolCreationAmountBFromLiquidityDeltaForCompoundingLiquidity(
-      sqrtPrice,
-      liquidityDelta,
+    return assertU64Amount(
+      getPoolCreationAmountBFromLiquidityDeltaForCompoundingLiquidity(
+        sqrtPrice,
+        liquidityDelta,
+      ),
     );
   }
-  return getAmountBFromLiquidityDeltaForConcentratedLiquidity(
-    sqrtMinPrice,
-    sqrtPrice,
-    liquidityDelta,
-    rounding,
+  return assertU64Amount(
+    getAmountBFromLiquidityDeltaForConcentratedLiquidity(
+      sqrtMinPrice,
+      sqrtPrice,
+      liquidityDelta,
+      rounding,
+    ),
   );
 }

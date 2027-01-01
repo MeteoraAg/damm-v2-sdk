@@ -10,6 +10,7 @@ import {
   type Mint,
   type TransferFee,
 } from "@solana-program/token-2022";
+import { assertU64Amount } from "../math/utilsMath";
 import type { CpAmmRpc } from "../types";
 
 const MAX_FEE_BASIS_POINTS = 10_000;
@@ -115,7 +116,7 @@ export function calculateTransferFeeIncludedAmount(
 
   if (epochFee === null) {
     return {
-      amount: transferFeeExcludedAmount,
+      amount: assertU64Amount(transferFeeExcludedAmount),
       transferFee: 0n,
     };
   }
@@ -128,7 +129,7 @@ export function calculateTransferFeeIncludedAmount(
   const transferFeeIncludedAmount = transferFeeExcludedAmount + transferFee;
 
   return {
-    amount: transferFeeIncludedAmount,
+    amount: assertU64Amount(transferFeeIncludedAmount),
     transferFee,
   };
 }

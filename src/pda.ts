@@ -124,6 +124,7 @@ export async function deriveAccessRegistryTokenBadgeAddress(
   return address;
 }
 
+/** @deprecated The program no longer has this account. */
 export function deriveClaimFeeOperatorAddress(
   operator: Address,
 ): Promise<Address> {

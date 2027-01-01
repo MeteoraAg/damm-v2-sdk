@@ -8,16 +8,20 @@ import {
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token-2022";
 import type { LiteSVM } from "litesvm";
-import { beforeEach, describe, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   AddLiquidityParams,
   BaseFeeMode,
   CollectFeeMode,
+  CP_AMM_PROGRAM_ADDRESS,
   CpAmm,
+  deriveEventAuthority,
   derivePositionNftAccount,
   getBaseFeeParams,
+  getLockInnerPositionInstruction,
   getTokenProgram,
   InitializeCustomizeablePoolParams,
+  InvalidVestingInfoError,
   LockPositionParams,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
@@ -26,8 +30,10 @@ import {
 } from "../src";
 import {
   createAndFundWallet,
+  createPool,
   createSvmRpc,
   DECIMALS,
+  expectProgramError,
   FEE_BASIS_POINT,
   getPool,
   getPosition,
@@ -372,4 +378,53 @@ describe("Lock Postion", () => {
       });
     },
   );
+
+  it("refuses a schedule without a cliff point and without periods", async () => {
+    const svm = initializeSVM();
+    const root = await createAndFundWallet(svm);
+    const { payer, poolCreator, tokenAMint, tokenBMint } =
+      await setupTestContext(svm, root, false);
+    const ammInstance = new CpAmm(createSvmRpc(svm));
+    const { pool, position, positionNft } = await createPool(
+      svm,
+      ammInstance,
+      payer,
+      poolCreator,
+      tokenAMint,
+      tokenBMint,
+    );
+    const positionNftAccount = await derivePositionNftAccount(positionNft);
+    const schedule = {
+      cliffPoint: null,
+      periodFrequency: 0n,
+      cliffUnlockLiquidity: 1n,
+      liquidityPerPeriod: 0n,
+      numberOfPeriod: 0,
+    };
+
+    await expect(
+      ammInstance.lockPosition({
+        ...schedule,
+        owner: poolCreator,
+        payer: poolCreator,
+        pool,
+        position,
+        positionNftAccount,
+        innerPosition: true,
+      }),
+    ).rejects.toThrow(InvalidVestingInfoError);
+
+    const instruction = getLockInnerPositionInstruction({
+      pool,
+      position,
+      positionNftAccount,
+      signer: poolCreator,
+      eventAuthority: await deriveEventAuthority(),
+      program: CP_AMM_PROGRAM_ADDRESS,
+      params: schedule,
+    });
+    await expectProgramError(async () => {
+      await sendTransaction(svm, [instruction], poolCreator);
+    }, "0x1786");
+  });
 });

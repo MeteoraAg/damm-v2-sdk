@@ -13,6 +13,25 @@ All notable changes to this project will be documented in this file.
 - Added Token-2022 transfer fee helpers.
 - Added PDA helpers, program constants and `PoolError`.
 
+## damm_v2_sdk [2.0.3]
+
+### Changed
+
+- `preparePoolCreationParams` returns the square root of `tokenBAmount / tokenAAmount` as `initSqrtPrice` for a compounding pool, whatever `minSqrtPrice` and `maxSqrtPrice` are. A range other than the full one gave another price before.
+- `preparePoolCreationSingleSide` throws for a compounding pool, which always takes both tokens.
+- The members of `ActivationPoint` are in the program's order, `Slot = 0` and `Timestamp = 1`. Their values were swapped before. `ActivationPoint` is deprecated, use `ActivationType`.
+- `deriveClaimFeeOperatorAddress` is deprecated, because the program no longer has this account.
+
+### Fixed
+
+- `getQuote`, `getQuote2` and the exact input and partial fill quote functions throw `AmountIsZeroError` when the input after the transfer fee is `0`, and a partial fill also when the pool consumes none of the input. They returned a quote for a swap that fails.
+- `calculateTransferFeeIncludedAmount`, `getAmountAFromLiquidityDelta`, `getAmountBFromLiquidityDelta` and the exact output quote throw `MathOverflowError` when a token amount does not fit in a u64. So do `getDepositQuote`, `getWithdrawQuote` and `mergePosition`, which use them.
+- `getWithdrawQuote` throws `AmountIsZeroError` when the withdrawal gives neither token.
+- `lockPosition` refuses `numberOfPeriod: 0` without a `cliffPoint`. `validateLockPositionParams` takes an optional `cliffPoint` for the same check.
+- `updateDelegatePermission` throws for a `permission` outside the `PositionDelegatePermission` flags.
+- `getFeeNumeratorOnExponentialFeeScheduler` throws for a `reductionFactor` over `10000`, so `validatePoolFees` refuses such a base fee.
+- `getDynamicFeeParams` throws `InvalidDynamicFeeParametersError` when `maxPriceChangeBps` is too small. It threw `RangeError: Division by zero` or returned parameters that the program refuses.
+
 ## damm_v2_sdk [2.0.2]
 
 ### Added
